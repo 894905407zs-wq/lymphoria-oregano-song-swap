@@ -1,0 +1,12 @@
+{
+  "name": "音乐剧-lymphoria淋巴换NutriSecret牛至油",
+  "displayName": "音乐剧-lymphoria淋巴换NutriSecret牛至油",
+  "version": "1.2.0",
+  "description": "音乐剧-lymphoria淋巴换NutriSecret牛至油：将英语或西语的 Lymphoria 淋巴排毒滴剂音乐剧广告跨品类换成 NutriSecret® Oil of Oregano（4合1牛至油软胶囊，300 Softgels，8,500 mg Equivalent）成片，内置 Lymphoria 滴瓶锚点检测、淋巴管网→肠道积滞跨品类机理重构、4草本与瓶转袋/滴转吞替换、100x MiniMax H3 换镜、APIMART Suno 14s 分窗+Demucs 零断词修音、像素级 IoU 字幕标定+缓存 LaMa 重绘与同步对比看板。",
+  "suggestedPrompts": [
+    "使用 音乐剧-lymphoria淋巴换NutriSecret牛至油 先分析这条 Lymphoria 淋巴滴剂音乐剧要改哪些画面和歌词",
+    "使用 音乐剧-lymphoria淋巴换NutriSecret牛至油 将这条 Lymphoria 音乐剧广告换成 NutriSecret 牛至油成片",
+    "检查当前 Lymphoria 换牛至油任务的进度并生成左右同步对比看板"
+  ],
+  "repository": "https://github.com/894905407zs-wq/lymphoria-oregano-song-swap"
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "音乐剧-lymphoria淋巴换NutriSecret牛至油 v1.2.0"
+  short_description: "原生零 Gemini 跨品类换品：Lymphoria 淋巴滴剂音乐剧换 NutriSecret 4合1牛至油软胶囊（滴瓶锚点、淋巴透视→肠道积滞、4草本换4成分、100x H3、Suno 14s 分窗+Demucs 修音、像素级 IoU 缓存 LaMa 字幕）"
+  default_prompt: "使用 $lymphoria-oregano-song-swap 在当前窗口独立处理本次 Lymphoria 淋巴滴剂音乐剧原片：非整数帧静默无损转严格 30fps CFR；保留 Week 1 跑厕所与片尾常规促销；将棕色滴瓶/滴管、绿色淋巴管网透视与 4 淋巴草本跨品类替换为 NutriSecret 橄榄绿自立袋、2 粒琥珀软胶囊、肠道积滞透视与 4 合 1 牛至油成分；视频固定走 100x MiniMax H3 standard 768P；音频走 APIMART Suno 14s 短窗+Demucs 接缝修音；字幕走 ground_truth_captions.py 像素标定+缓存 LaMa 准确重绘；漂浮水印盖 NUTRISECRET。"

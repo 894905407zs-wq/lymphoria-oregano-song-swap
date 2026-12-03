@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "files": [
+    {
+      "path": "assets/product/pouch-views.png",
+      "sha256": "04785c2a69b94770afe93b6ef7e6ce1edcec300c824ff6a698e667632b060fff",
+      "bytes": 2444695,
+      "roles": [
+        "product_pouch",
+        "default_pouch_reference",
+        "pouch_views"
+      ]
+    },
+    {
+      "path": "assets/product/pouch-hand-scale.png",
+      "sha256": "96ed17524d1c0b988b9cabbb217ba33455462cdbca527f45ed4a74e47d7713d1",
+      "bytes": 2125148,
+      "roles": [
+        "product_pouch",
+        "default_pouch_reference",
+        "pouch_hand_scale"
+      ]
+    },
+    {
+      "path": "assets/product/softgels-hand.png",
+      "sha256": "8eb4db5123bc0cec6e7ef57fb25595184a597554f9ad57cc93be2e2f684bafdb",
+      "bytes": 1849116,
+      "roles": [
+        "product_softgels",
+        "softgels_hand"
+      ]
+    },
+    {
+      "path": "assets/nutrisecret-formula.png",
+      "sha256": "da9c4017aa8fd2a23e2b371b91bc14e376fb4b459856d64510df8f935b2cb440",
+      "bytes": 292887,
+      "roles": [
+        "formula_visual"
+      ]
+    },
+    {
+      "path": "assets/nutrisecret-product-detail-page.png",
+      "sha256": "f0a5f29d06ed043c7c0114ceb32340961cacc4ecae892f2a221c00c6e5c91f99",
+      "bytes": 1459014,
+      "roles": [
+        "screen_page_reference"
+      ]
+    },
+    {
+      "path": "assets/competitors/lymphoria-bottle-source.jpg",
+      "sha256": "0e97bc28440b65a600159bf3b400108719402d98fdd76ce57ea07c450b8b3b64",
+      "bytes": 61803,
+      "roles": [
+        "competitor_detection_only"
+      ]
+    },
+    {
+      "path": "assets/competitors/lymphoria-dropper-source.jpg",
+      "sha256": "50690da180095eab833a13d57820438940eef3e603886621ff6f752baccb1ddd",
+      "bytes": 65407,
+      "roles": [
+        "competitor_detection_only"
+      ]
+    },
+    {
+      "path": "assets/detection/lymphoria-anchor.png",
+      "sha256": "c3febc711cc710b6002c9394dffc5ba5c5e149ef86fed850c6b2d6b17133683a",
+      "bytes": 101587,
+      "roles": [
+        "competitor_detection_only",
+        "timecode_detection_anchor"
+      ]
+    },
+    {
+      "path": "assets/detection/gemini-prompt.txt",
+      "sha256": "edb5d1e2416452b6d1bcaa6d4cd85a8479835541da1e25cc28c8d3e4d8b73604",
+      "bytes": 2458,
+      "roles": [
+        "timecode_detection_prompt"
+      ]
+    },
+    {
+      "path": "assets/product-profile.json",
+      "sha256": "2a487997e4403e6b91fd133e8d3e4ef9ad53a4406e235d7482b1ea8f108ddd6e",
+      "bytes": 7812,
+      "roles": [
+        "product_facts"
+      ]
+    },
+    {
+      "path": "assets/fonts/LiberationSans-Bold.ttf",
+      "sha256": "788abee4c806d660e8aee46689dd8540cd4bb98da03dcc9d171ce3efd99a9173",
+      "bytes": 414456,
+      "roles": [
+        "timecode_font",
+        "audit_font"
+      ]
+    },
+    {
+      "path": "assets/fonts/LICENSE-Liberation.txt",
+      "sha256": "93fed46019c38bbe566b479d22148e2e8a1e85ada614accb0211c37b2c61c19b",
+      "bytes": 4414,
+      "roles": [
+        "font_license"
+      ]
+    }
+  ]
+}

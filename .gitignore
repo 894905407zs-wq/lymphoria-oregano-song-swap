@@ -1,0 +1,12 @@
+.venv
+.venv/
+.runtime
+.runtime/
+skills/*/bin
+skills/*/bin/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+.DS_Store

@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "brand": "NutriSecret",
+  "product_name": "NutriSecret Oil of Oregano",
+  "subtitle": "Oil of Oregano + Black Seed Oil · Olive Leaf & Ginger (4-in-1 Botanical Formula)",
+  "competitor_category": "Lymphoria lymphatic drainage herbal drops (brown glass dropper bottle + 4 lymphatic herbs)",
+  "brand_replacement": {
+    "Lymphoria": "NutriSecret"
+  },
+  "cross_category_herb_map": {
+    "Stillingia": "Oregano (Wild Oregano — breaks the buildup down)",
+    "Cleavers": "Black Seed Oil (Black seed — sweeps it out)",
+    "Prickly Ash Bark": "Ginger Extract (Ginger extract — gets everything moving again)",
+    "Red Clover": "Olive Leaf (Olive leaf — calms the bloating)"
+  },
+  "non_conflicting_terms": [
+    "wild oregano",
+    "oregano",
+    "oil of oregano",
+    "black seed oil",
+    "black seed",
+    "olive leaf",
+    "ginger",
+    "carvacrol",
+    "thymoquinone",
+    "oleuropein",
+    "gingerols",
+    "softgel",
+    "softgels",
+    "two softgels",
+    "pouch",
+    "olive green pouch"
+  ],
+  "packaging": {
+    "outer": "deep olive-green framed stand-up resealable pouch with off-white front center panel",
+    "relative_scale": "compact stand-up zip pouch, visibly smaller than a full adult face: when held beside a face at the same distance, pouch height spans roughly mouth-to-hairline (slightly shorter than face length) and pouch width is only about two-thirds of face width (roughly outer-eye to outer-eye); four fingers together gripping a bottom corner cover over half the bottom width; never write centimetre numbers in prompts",
+    "inner": "300 translucent amber-golden oval softgels",
+    "units_per_pouch": 300,
+    "servings_per_container": 150,
+    "serving_size": "2 softgels daily, preferably with a meal",
+    "equivalent_claim_as_printed": "8,500 mg equivalent per serving",
+    "softgel": "translucent amber-golden smooth oval softgel, roughly the length of a thumbnail pad, taken 2 softgels at a time",
+    "front_badges": [
+      "Immune Support*",
+      "Digestive Support*",
+      "Antioxidant Support*",
+      "Daily Wellness*"
+    ],
+    "back_badges": [
+      "Non-GMO Ingredients",
+      "Gluten Free",
+      "Third-Party Tested",
+      "GMP Certified Facility"
+    ]
+  },
+  "usage_for_action_adaptation": "Replace the brown glass Lymphoria dropper bottle and black rubber pipette with 1 sealed or already-unzipped NutriSecret deep olive-green & off-white stand-up resealable pouch (never tear the pouch open on screen). All dropper-into-mouth / sublingual drop-taking shots are rewritten as holding 2 translucent amber-golden oval softgels in the source character's hand/palm (optionally holding the NutriSecret pouch in the other hand to lock character skin tone & 3D style) and naturally swallowing them with water or a mug. No bottle or dropper may appear anywhere.",
+  "ingredients_as_printed": [
+    {
+      "name": "Oil of Oregano (Origanum minutiflorum) (leaf)",
+      "aliases": [
+        "oregano",
+        "wild oregano",
+        "oil of oregano",
+        "oregano oil",
+        "oregano leaf",
+        "carvacrol"
+      ],
+      "extract_ratio": "20:1",
+      "amount_mg": 300,
+      "standardized": "minimum 165 mg Carvacrol"
+    },
+    {
+      "name": "Black Seed Oil (Nigella sativa) (seed)",
+      "aliases": [
+        "black seed",
+        "black seed oil",
+        "nigella sativa",
+        "thymoquinone"
+      ],
+      "amount_mg": 200,
+      "standardized": "minimum 2% Thymoquinone"
+    },
+    {
+      "name": "Olive Leaf Extract (Olea europaea) (leaf)",
+      "aliases": [
+        "olive leaf",
+        "olive leaf extract",
+        "oleuropein"
+      ],
+      "extract_ratio": "10:1",
+      "amount_mg": 250,
+      "standardized": "minimum 2% Oleuropein"
+    },
+    {
+      "name": "Ginger Extract (Zingiber officinale) (rhizome)",
+      "aliases": [
+        "ginger",
+        "ginger root",
+        "ginger extract",
+        "gingerols"
+      ],
+      "extract_ratio": "10:1",
+      "amount_mg": 200,
+      "standardized": "minimum 5% Total Gingerols"
+    }
+  ],
+  "other_ingredients_as_printed": [
+    "Extra Virgin Olive Oil",
+    "Softgel Capsule (Bovine Gelatin, Vegetable Glycerin, Purified Water)"
+  ],
+  "lyric_rules": {
+    "must_change": [
+      "competitor brand name: Lymphoria -> NutriSecret (4 syllables -> 4 syllables)",
+      "lymphatic drainage mechanism lyrics -> gut balance / sluggish gut / digestive buildup & bloating (e.g. 'your lymphatic system is that drain' -> 'your sluggish gut holds all that waste'; 'You have to drain it' -> 'You have to clear it')",
+      "container & packaging lyrics: 'a little amber bottle' / 'dropper bottle' -> 'a little olive green pouch'",
+      "4 lymphatic herbs -> NutriSecret 4-in-1 botanicals: Stillingia -> Oregano, Cleavers -> Black seed, Prickly Ash Bark -> Ginger extract, Red Clover -> Olive leaf (e.g. 'Olive leaf calms the bloating')",
+      "dropper dosage & taste lyrics: 'half a dropper in the morning, half a dropper at night' -> 'just two softgels in the morning, gets your gut feeling right' / 'two softgels every single day'; 'and it tastes like honey' -> 'and no harsh aftertaste'",
+      "buy-X-get-Y free-gift promotions (delete phrase or mark deleted: true)"
+    ],
+    "must_keep": [
+      "Week 1 running-to-the-bathroom lyrics and scenes (explicitly kept per user rule)",
+      "standard closing discounts and guarantees (e.g. 70% off, 30-day money-back guarantee — explicitly kept per user rule)",
+      "core emotional story, 'Baby, that ain't all fat, that's waste' transition, and 8-week transformation arc",
+      "other brands in the story that failed earlier (product_ref: other_product)"
+    ]
+  },
+  "source_notes": {
+    "formula": "Transcribed from user-supplied nutrisecret-formula.png and pouch-views.png; these are supplied label facts, not independently verified efficacy claims.",
+    "bovine_gelatin": "Capsule shell contains Bovine Gelatin — never describe NutriSecret as vegan.",
+    "phone_page": "Fixed user-approved TikTok Shop NutriSecret Shop visual reference ($24.85, Pack of 1 / 300 softgels), not live pricing or shipping information.",
+    "scale_reference_guard": "Never pass user-provided real-person face-scale photos into video generation image_urls; encode their relative size conclusions only in text under '大小参照：'."
+  },
+  "physical_rules": [
+    "one pouch only in frame (plus 2 amber softgels when the shot shows softgels); never duplicate multiple bottles or pouches",
+    "the pouch stands upright on its flat gusset bottom or is held naturally by one or both hands with the front NutriSecret panel facing the camera",
+    "never tear the pouch on screen; start either sealed or with the zip-top neatly open when pouring softgels",
+    "no amber bottle, glass dropper, black rubber pipette, spoon, or Lymphoria packaging anywhere in the generated shot",
+    "for 3D animated or dark-skinned characters, hands MUST 100% keep @视频1 character skin tone and 3D style — never leak realistic light-skinned hands from pouch-hand-scale.png or softgels-hand.png",
+    "the pouch faces the camera with its front panel; never present the back Supplement Facts panel"
+  ],
+  "reference_images": {
+    "pouch": [
+      "assets/product/pouch-views.png",
+      "assets/product/pouch-hand-scale.png"
+    ],
+    "pouch_views_only": "assets/product/pouch-views.png",
+    "softgels": "assets/product/softgels-hand.png",
+    "screen_page": "assets/nutrisecret-product-detail-page.png",
+    "note": "Default pouch shots upload both pouch-views.png (appearance) and pouch-hand-scale.png (hand scale & grip); pure tabletop no-hand shots may use pouch_views_only if a ghost hand appears; 3D/dark-skin softgel close-ups should anchor both pouch and 2 softgels in the @视频1 character's hands."
+  }
+}

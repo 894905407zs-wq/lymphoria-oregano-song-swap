@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
-"""Side-by-side comparison board for Oil of Oregano-song-swap:
-original film on the left, delivered NutriSecret film on the right, played in sync with every
-visually replaced segment and Suno lyric graft window marked on the progress bar.
+"""Side-by-side single-page 3-column comparison board for NutriSecret song-swap skills
+(garlic-song-swap, oil-of-oregano-song-swap, lymphoria-oregano-song-swap).
+
+Single-page 3-column layout (no homepage jump):
+- Left sidebar (batch mode, --runs): vertical list of all videos in the batch — click to switch in place.
+- Top header center: live word-diff rewrite banner following playback across both visual segments and Suno lyric graft windows.
+- Center stage: synced original vs delivered 9:16 players + 3 timeline lanes (visual / Suno lyric / watermark) + controls + "仅连播替换段".
+- Right sidebar: chronological replaced segments & audio-only Suno windows that auto-follow playback, each with an inline feedback textarea + persistent /api/feedback save + one-click copy all feedback.
 
 Usage:
-    compare_board.py --run RUN [--out DIR] [--serve] [--port 8766] [--copy-media]
+    compare_board.py --run RUN [--edited FINAL.mp4] [--out DIR] [--serve] [--port 8769] [--copy-media]
+    compare_board.py --runs RUN1 RUN2 ... --serve [--port 8769] [--copy-media]
+    (In --runs, each entry may also be "RUN=EDITED.mp4" to specify an explicit final MP4.)
 """
 from __future__ import annotations
 
@@ -18,9 +25,11 @@ import re
 import shutil
 import socketserver
 import subprocess
-import sys
 from pathlib import Path
 from urllib.parse import unquote
+
+HERE = Path(__file__).resolve().parent
+SKILL = HERE.parent
 
 KIND_LABEL = {
     "replace": "首生换镜",
@@ -33,6 +42,26 @@ KIND_LABEL = {
 
 def read_json(path: Path) -> dict:
     return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def load_skill_brand() -> dict:
+    prof = SKILL / "assets" / "product-profile.json"
+    brand_to = "NutriSecret"
+    brand_from = "Resilia"
+    wm = "NUTRISECRET"
+    if prof.is_file():
+        try:
+            d = read_json(prof)
+            if d.get("product_name"):
+                brand_to = str(d["product_name"])
+            if d.get("brand"):
+                wm = re.split(r"[\s®™]+", str(d["brand"]).strip())[0].upper() or wm
+            br = d.get("brand_replacement") or {}
+            if isinstance(br, dict) and br:
+                brand_from = next(iter(br.keys()))
+        except Exception:
+            pass
+    return {"brandFrom": brand_from, "brandTo": brand_to, "productWm": wm}
 
 
 def probe_video(path: Path) -> dict:
@@ -62,20 +91,99 @@ def probe_video(path: Path) -> dict:
 
 
 def find_delivered_video(run: Path) -> Path:
-    delivered = sorted(run.glob("delivered-*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
-    if delivered:
-        return delivered[0]
-    recut = run / "recut" / "strict-recut.mp4"
-    if recut.is_file():
-        return recut
-    raise FileNotFoundError(f"No delivered-*.mp4 or recut/strict-recut.mp4 found in {run}")
+    patterns = (
+        "*-nutrisecret-*-final*.mp4",
+        "*-nutrisecret*.mp4",
+        "delivered-*.mp4",
+        "*-final*.mp4",
+        "delivered/*.mp4",
+    )
+    for pattern in patterns:
+        candidates = sorted(
+            (p for p in run.glob(pattern) if p.is_file()),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        if candidates:
+            return candidates[0]
+    for rel in ("recut/strict-recut.mp4", "recut/final.mp4"):
+        p = run / rel
+        if p.is_file():
+            return p
+    # Check production-run.json delivered output if recorded
+    pr = run / "production-run.json"
+    if pr.is_file():
+        try:
+            st = read_json(pr)
+            for k in ("delivered_video", "final_video", "output_video"):
+                v = st.get(k) or ((st.get("stages") or {}).get("deliver") or {}).get("output")
+                if v and Path(v).is_file():
+                    return Path(v)
+        except Exception:
+            pass
+    raise FileNotFoundError(f"No delivered/final MP4 or recut/strict-recut.mp4 found in {run}")
+
+
+def _strip_tc_prefix(text: str) -> str:
+    return re.sub(r"^\s*\d{2}:\d{2}:\d{2}:\d{2}\s*[-–]\s*\d{2}:\d{2}:\d{2}:\d{2}\s*", "", str(text or "")).strip()
+
+
+def _describe_segment(run: Path, sid: str, det_by_id: dict) -> str:
+    if sid in det_by_id and det_by_id[sid].get("competitor_evidence"):
+        return _strip_tc_prefix(det_by_id[sid]["competitor_evidence"])
+    for pdir in (run / "prompts-r1", run / "prompts"):
+        fpath = pdir / f"{sid}-facts.json"
+        if fpath.is_file():
+            try:
+                shots = read_json(fpath).get("shots") or []
+                seen = [str(s.get("what_is_seen") or "").strip() for s in shots if s.get("what_is_seen")]
+                if seen:
+                    return " → ".join(seen)
+            except Exception:
+                pass
+    m = re.match(r"^(S\d+[a-z]?)-(\d+)(?:-R\d+)?$", sid)
+    if m:
+        base_id, shot_idx_str = m.group(1), m.group(2)
+        shot_idx = int(shot_idx_str) - 1
+        for pdir in (run / "prompts", run / "prompts-r1"):
+            fpath = pdir / f"{base_id}-facts.json"
+            if fpath.is_file():
+                try:
+                    shots = read_json(fpath).get("shots") or []
+                    if 0 <= shot_idx < len(shots) and shots[shot_idx].get("what_is_seen"):
+                        return str(shots[shot_idx]["what_is_seen"]).strip()
+                except Exception:
+                    pass
+    pm = re.match(r"^(S\d+)", sid)
+    if pm and pm.group(1) in det_by_id:
+        ev = _strip_tc_prefix(det_by_id[pm.group(1)].get("competitor_evidence") or "")
+        if ev:
+            return ev
+    return ""
+
+
+def _defect_matches_row(defect_text: str, sid: str, s0: float, s1: float) -> bool:
+    if sid in defect_text:
+        return True
+    for m in re.finditer(r"(\d{2}):(\d{2}(?:\.\d+)?)", defect_text):
+        t = int(m.group(1)) * 60.0 + float(m.group(2))
+        if s0 - 0.5 <= t <= s1 + 0.5:
+            return True
+    return False
+
+
+def render_page(payload: dict, title: str) -> str:
+    return (
+        TEMPLATE.replace("__PAYLOAD__", json.dumps(payload, ensure_ascii=False).replace("</", "<\\/"))
+        .replace("__TITLE__", html.escape(title))
+    )
 
 
 def build_board(args: argparse.Namespace) -> Path:
     run = Path(args.run).resolve()
     edit_plan = read_json(run / "edit-plan.json")
     source_video = Path(edit_plan["source_video"]).resolve()
-    delivered_video = Path(args.edited).resolve() if args.edited else find_delivered_video(run)
+    delivered_video = Path(args.edited).resolve() if getattr(args, "edited", None) else find_delivered_video(run)
 
     det_path = run / "visual-detection" / "detected-segments.json"
     det_by_id = {}
@@ -116,6 +224,8 @@ def build_board(args: argparse.Namespace) -> Path:
     for w in graft.get("windows", []):
         entry = round(float(w.get("entry_s", w.get("start_s", 0))), 3)
         exit_ = round(float(w.get("exit_s", w.get("end_s", 0))), 3)
+        lyric_start = round(float(w.get("start_s", entry)), 3)
+        lyric_end = round(float(w.get("end_s", exit_)), 3)
         uids = w.get("unit_ids") or []
         rewrites = []
         for uid in uids:
@@ -127,6 +237,8 @@ def build_board(args: argparse.Namespace) -> Path:
                 "id": w["id"],
                 "start": entry,
                 "end": exit_,
+                "lyricStart": lyric_start,
+                "lyricEnd": lyric_end,
                 "rewrites": rewrites,
                 "basis": w.get("selection_basis") or "",
             }
@@ -134,24 +246,32 @@ def build_board(args: argparse.Namespace) -> Path:
 
     # Build visual replacement rows
     rows = []
+    matched_wids = set()
     for rep in sorted(edit_plan.get("replacements", []), key=lambda x: float(x["source_start"])):
         sid = rep["id"]
         s0 = round(float(rep["source_start"]), 3)
         s1 = round(float(rep["source_end"]), 3)
-        det = det_by_id.get(sid) or {}
         vr = vr_by_id.get(sid) or {}
         gen_file = Path(rep.get("generated_file", "")).name
         attempts = vr.get("attempts") or []
-        is_regen = len(attempts) > 1 or ("final" in gen_file) or ("R2" in gen_file)
+        is_regen = (
+            len(attempts) > 1
+            or ("-R1" in sid)
+            or ("-R2" in sid)
+            or ("R1" in gen_file)
+            or ("R2" in gen_file)
+            or ("final" in gen_file)
+        )
 
-        overlapping_audio = [w for w in audio_windows if not (w["end"] <= s0 or w["start"] >= s1)]
+        overlapping_audio = [
+            w for w in audio_windows if not (w["lyricEnd"] <= s0 or w["lyricStart"] >= s1)
+        ]
+        for w in overlapping_audio:
+            matched_wids.add(w["id"])
         rewrites = [rw for w in overlapping_audio for rw in w["rewrites"]]
 
-        issue_text = ""
-        for d in known_defects:
-            if sid in str(d):
-                issue_text = str(d)
-                break
+        issue_parts = [str(d) for d in known_defects if _defect_matches_row(str(d), sid, s0, s1)]
+        issue_text = "；".join(issue_parts)
 
         if overlapping_audio:
             kind = "both"
@@ -166,16 +286,18 @@ def build_board(args: argparse.Namespace) -> Path:
         else:
             note_parts.append("首轮一次生成通过")
         if overlapping_audio:
-            note_parts.append("同步叠加 Suno 品牌改词嫁接 + 字幕重绘")
+            note_parts.append("同步叠加 Suno 改词嫁接 + 字幕重绘")
 
         rows.append(
             {
                 "slot": sid,
                 "kind": kind,
+                "isRegen": is_regen,
+                "isAudioOnly": False,
                 "src": [s0, s1],
                 "out": [s0, s1],
                 "dur": round(s1 - s0, 2),
-                "what": det.get("competitor_evidence") or "",
+                "what": _describe_segment(run, sid, det_by_id),
                 "rewrites": rewrites,
                 "model": "100x-minimax-h3 (768P)" + (" + Suno replaceMusic" if overlapping_audio else ""),
                 "file": gen_file,
@@ -185,25 +307,56 @@ def build_board(args: argparse.Namespace) -> Path:
             }
         )
 
+    # Also include audio-only Suno lyric graft windows so the right sidebar covers every lyric change too
+    for w in audio_windows:
+        if w["id"] in matched_wids:
+            continue
+        s0, s1 = w["lyricStart"], w["lyricEnd"]
+        if s1 <= s0:
+            s0, s1 = w["start"], w["end"]
+        rows.append(
+            {
+                "slot": w["id"],
+                "kind": "audio",
+                "isRegen": False,
+                "isAudioOnly": True,
+                "src": [s0, s1],
+                "out": [s0, s1],
+                "dur": round(max(0.0, s1 - s0), 2),
+                "what": "保留原片画面 · 仅 Suno 唱词嫁接 + 字幕重绘",
+                "rewrites": w["rewrites"],
+                "model": "Suno replaceMusic",
+                "file": "",
+                "attempts": 1,
+                "issue": "",
+                "note": w.get("basis") or "Suno 改词嫁接窗口",
+            }
+        )
+    rows.sort(key=lambda r: (r["src"][0], 0 if not r["isAudioOnly"] else 1))
+
     # Read Suno audio cost if ledger exists
     audio_cost = 0.0
-    ledger_path = run / "audio" / "graft" / "graft-ledger.json"
-    if ledger_path.is_file():
-        led = read_json(ledger_path)
-        audio_cost += float((led.get("source") or {}).get("upload_cost") or 0)
-        for c in (led.get("chunks") or {}).values():
-            audio_cost += float(c.get("upload_cost") or 0)
-        for w in (led.get("windows") or {}).values():
-            for a in w.get("attempts") or []:
-                audio_cost += float(a.get("cost") or 0)
+    for ledger_path in (run / "audio" / "graft" / "graft-ledger.json", run / "audio" / "graft-slice" / "graft-ledger.json"):
+        if ledger_path.is_file():
+            led = read_json(ledger_path)
+            cost = 0.0
+            cost += float((led.get("source") or {}).get("upload_cost") or 0)
+            for c in (led.get("chunks") or {}).values():
+                cost += float(c.get("upload_cost") or 0)
+            for w in (led.get("windows") or {}).values():
+                for a in w.get("attempts") or []:
+                    cost += float(a.get("cost") or 0)
+            if cost > 0:
+                audio_cost = cost
+                break
 
-    board = Path(args.out).resolve() if args.out else (run / "对比看板")
+    board = Path(args.out).resolve() if getattr(args, "out", None) else (run / "对比看板")
     media_dir = board / "media"
     media_dir.mkdir(parents=True, exist_ok=True)
 
     def link_or_copy(src_file: Path, name: str) -> str:
         dst = media_dir / name
-        if args.copy_media:
+        if getattr(args, "copy_media", False):
             if not dst.is_file() or dst.is_symlink() or dst.stat().st_size != src_file.stat().st_size:
                 if dst.exists() or dst.is_symlink():
                     dst.unlink()
@@ -214,11 +367,13 @@ def build_board(args: argparse.Namespace) -> Path:
             os.symlink(src_file, dst)
         return f"media/{name}"
 
+    sbrand = load_skill_brand()
     data = {
-        "title": args.title or source_video.stem,
+        "title": getattr(args, "title", None) or source_video.stem,
         "id": source_video.stem,
-        "brandFrom": changes_spec.get("competitor_brand") or "Resilia",
-        "brandTo": "NutriSecret® Oil of Oregano",
+        "brandFrom": changes_spec.get("competitor_brand") or sbrand["brandFrom"],
+        "brandTo": sbrand["brandTo"],
+        "productWm": sbrand["productWm"],
         "fps": fps,
         "source": link_or_copy(source_video, "original.mp4"),
         "edited": link_or_copy(delivered_video, "edited.mp4"),
@@ -232,26 +387,50 @@ def build_board(args: argparse.Namespace) -> Path:
         "knownDefects": known_defects,
     }
 
-    page = (
-        TEMPLATE.replace("__DATA__", json.dumps(data, ensure_ascii=False).replace("</", "<\\/"))
-        .replace("__TITLE__", html.escape(data["title"]))
-    )
-    (board / "index.html").write_text(page, encoding="utf-8")
+    (board / "board_data.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    payload = {"batchTitle": data["title"], "apiEnabled": False, "boards": [data]}
+    (board / "index.html").write_text(render_page(payload, data["title"]), encoding="utf-8")
     print(
         json.dumps(
             {
                 "board": str(board / "index.html"),
-                "segments": len(rows),
+                "segments": sum(1 for r in rows if not r.get("isAudioOnly")),
+                "regen_segments": sum(1 for r in rows if r["isRegen"]),
                 "audio_windows": len(audio_windows),
+                "audio_cost": round(audio_cost, 4),
                 "original_duration": src_info["duration"],
                 "edited_duration": out_info["duration"],
             },
             ensure_ascii=False,
-            indent=2,
-        ),
-        flush=True,
+            indent=1,
+        )
     )
-    return board
+    return board.resolve()
+
+
+def _load_board_data(bdir: Path) -> dict:
+    dj = bdir / "board_data.json"
+    if dj.is_file():
+        return read_json(dj)
+    idx = bdir / "index.html"
+    if idx.is_file():
+        txt = idx.read_text(encoding="utf-8")
+        m = re.search(r'<script type="application/json" id="data">([\s\S]*?)</script>', txt)
+        if m:
+            raw = json.loads(m.group(1).replace("<\\/", "</"))
+            if isinstance(raw, dict) and "boards" in raw and raw["boards"]:
+                return raw["boards"][0]
+            return raw
+    raise SystemExit(f"Cannot load board_data.json from {bdir}")
+
+
+def _prefix_media(data: dict, prefix: str) -> dict:
+    d = json.loads(json.dumps(data))
+    p = prefix.rstrip("/") + "/"
+    for k in ("source", "edited"):
+        if d.get(k) and not str(d[k]).startswith(("http://", "https://", "/")):
+            d[k] = p + str(d[k]).lstrip("/")
+    return d
 
 
 TEMPLATE = r'''<!doctype html>
@@ -259,524 +438,809 @@ TEMPLATE = r'''<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>换品对比看板 · __TITLE__</title>
+<title>换品对比 · __TITLE__</title>
 <style>
-:root{
-  color-scheme:dark;
-  --bg:#0e1210;--surface:#151a17;--panel:#1b221e;--line:#29332d;
-  --ink:#eef4f0;--muted:#9fb0a5;--dim:#738479;--accent:#a9e8c8;
-  --k-replace:#68c493;--k-regen:#a792f2;--k-both:#f0c45d;--k-audio:#f0c45d;--k-issue:#e88c7d;--k-stamp:#d9dee0;
-}
+:root{color-scheme:dark;--bg:#0f1211;--surface:#161a18;--panel:#1b201d;--line:#28312c;--line2:#34413a;--ink:#eef4f0;--muted:#9aa89f;--dim:#6f7f76;--accent:#a9e8c8;--accent-bg:#21372c;
+--k-replace:#77ba95;--k-regen:#a993ef;--k-both:#e5b567;--k-audio:#f0d36b;--k-issue:#df8c82;--k-stamp:#d9dee0;--warn:#f0c36d}
 *{box-sizing:border-box}
-[hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif;font-size:14px}
-button,select{font:inherit;color:inherit}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft Yahei",sans-serif;font-size:13px;display:flex;flex-direction:column;overflow:hidden}
+button,select,textarea,input{font:inherit;color:inherit}
 button{cursor:pointer}
-button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 h1,h2,p{margin:0}
-.top{display:flex;align-items:center;justify-content:space-between;gap:16px;border-bottom:1px solid var(--line);padding:14px 26px;background:#121714;flex-wrap:wrap}
-h1{font-size:18px;font-weight:700;letter-spacing:-.02em}
-.meta{margin-top:4px;color:var(--muted);font-size:12px}
-.stats{display:flex;gap:8px;flex-wrap:wrap}
-.stat{border:1px solid var(--line);border-radius:8px;padding:6px 11px;background:var(--surface);min-width:96px}
-.stat b{display:block;font-size:15px;font-variant-numeric:tabular-nums;color:#eef7f1}
-.stat span{font-size:10px;color:var(--muted)}
-.workspace{padding:16px clamp(14px,3vw,36px) 32px;max-width:1360px;margin:0 auto}
-.players{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
-.player{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--surface);min-width:0;transition:border-color .18s}
-.player.swapped-now{border-color:#68c493;box-shadow:0 0 0 1px rgba(104,196,147,.25)}
-.player-title{height:40px;padding:0 12px;display:flex;gap:8px;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);background:#171d1a}
-.player-label{display:flex;gap:7px;align-items:center;font-weight:650;font-size:13px;white-space:nowrap}
-.player-label::before{content:"";width:7px;height:7px;border-radius:50%;background:#8f9e94}
+
+/* TOP HEADER WITH LIVE REWRITE BAR */
+.top{flex:none;display:grid;grid-template-columns:minmax(210px,auto) minmax(260px,1fr) auto;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding:10px 16px;background:#131715;min-height:66px}
+.brand-box{min-width:0}
+h1{font-size:16px;font-weight:700;letter-spacing:-.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.meta{margin-top:3px;color:var(--muted);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* LIVE REWRITE BANNER IN HEADER CENTER */
+.top-rw{display:flex;align-items:center;gap:10px;min-width:0;border:1px solid var(--line2);border-radius:9px;padding:7px 12px;background:#191f1c;min-height:46px;transition:border-color .15s,background .15s}
+.top-rw.has-rw{border-color:#8b7537;background:linear-gradient(90deg,rgba(240,211,107,.13),rgba(169,232,200,.06))}
+.top-rw-badge{flex:none;font-size:11px;font-weight:700;padding:3px 8px;border-radius:5px;background:#26302a;color:var(--muted);white-space:nowrap}
+.top-rw.has-rw .top-rw-badge{background:var(--k-audio);color:#18160c}
+.top-rw-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;max-height:56px;overflow-y:auto;scrollbar-width:thin}
+.top-rw-line{font-size:12.5px;line-height:1.38;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.top-rw-line .rw-old{color:#c9aba6;text-decoration:line-through}
+.top-rw-line .rw-old mark{background:rgba(223,140,130,.24);color:#ffd0c9;padding:0 3px;border-radius:3px;text-decoration:line-through}
+.top-rw-line .rw-arr{color:var(--dim);font-weight:700}
+.top-rw-line .rw-new{color:#e7f7ee;font-weight:600}
+.top-rw-line .rw-new mark{background:rgba(169,232,200,.24);color:#b7f5d5;padding:0 3px;border-radius:3px;font-weight:700}
+.top-rw-empty{font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:5px;flex-wrap:wrap;line-height:1.45}
+.rw-jump-pill{border:1px solid #4c4529;background:#252216;color:#f0d36b;border-radius:4px;padding:1px 6px;font-size:11px;font-weight:600}
+.rw-jump-pill:hover{background:#35301d;border-color:#f0d36b}
+
+.stats{display:flex;gap:6px;flex-wrap:nowrap}
+.stat{border:1px solid var(--line);border-radius:7px;padding:5px 8px;background:var(--surface);min-width:72px}
+.stat b{display:block;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat span{font-size:10px;color:var(--muted);white-space:nowrap}
+
+/* 3-COLUMN APP SHELL */
+.shell{flex:1;min-height:0;display:grid;grid-template-columns:228px minmax(0,1fr) 340px;gap:0;overflow:hidden}
+.shell.single-mode{grid-template-columns:minmax(0,1fr) 340px}
+.shell.single-mode .left-rail{display:none}
+
+/* LEFT SIDEBAR: BATCH VIDEO LIST */
+.left-rail{border-right:1px solid var(--line);background:#121614;display:flex;flex-direction:column;min-height:0}
+.rail-head{flex:none;padding:10px 12px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:6px}
+.rail-head h2{font-size:12.5px;font-weight:700;color:#dce8e0}
+.rail-sub{font-size:11px;color:var(--muted)}
+.video-list{flex:1;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:6px;scrollbar-width:thin}
+.v-item{width:100%;text-align:left;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--surface);transition:background .12s,border-color .12s;display:flex;flex-direction:column;gap:4px}
+.v-item:hover{background:#1c231f;border-color:#3f5146}
+.v-item.active{background:var(--accent-bg);border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent)}
+.v-row1{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.v-idx{font-size:10px;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums;background:#232b26;padding:1px 5px;border-radius:4px}
+.v-item.active .v-idx{background:var(--accent);color:#102118}
+.v-id{font-size:12px;font-weight:650;font-variant-numeric:tabular-nums;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.v-fb-dot{flex:none;font-size:10px;font-weight:700;padding:1px 6px;border-radius:99px;background:rgba(240,195,109,.18);color:#f3cf7c;border:1px solid rgba(240,195,109,.45)}
+.v-row2{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+
+/* CENTER STAGE */
+.center-stage{min-width:0;min-height:0;overflow-y:auto;padding:12px 14px 18px;display:flex;flex-direction:column;gap:10px;scrollbar-width:thin}
+.players{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.player{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface);min-width:0}
+.player-title{height:34px;padding:0 10px;display:flex;gap:6px;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}
+.player-label{display:flex;gap:6px;align-items:center;font-weight:650;font-size:12px;white-space:nowrap}
+.player-label::before{content:"";width:6px;height:6px;border-radius:50%;background:#909f95}
 .edited .player-label::before{background:var(--accent)}
-.video-time{font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px;white-space:nowrap}
-.viewport{height:clamp(300px,calc(100dvh - 395px),640px);background:#080b09;display:grid;place-items:center;cursor:pointer;position:relative}
-video{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;background:#080b09}
-.badge{position:absolute;left:10px;top:10px;font-size:11px;font-weight:600;padding:4px 9px;border-radius:6px;background:rgba(14,18,16,.84);border:1px solid var(--line);pointer-events:none;backdrop-filter:blur(4px)}
-.badge.active-swap{background:rgba(28,62,45,.92);border-color:#68c493;color:#c9f6df}
-.badge.active-audio{background:rgba(70,56,20,.92);border-color:#f0c45d;color:#fde7a9}
-.deck{margin-top:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:12px 14px}
-.lane{display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:10px}
-.lane-name{font-size:11px;color:var(--muted);text-align:right;white-space:nowrap}
-.timeline{position:relative;height:38px}
-.track{position:absolute;left:8px;right:8px;top:12px;height:14px;border-radius:5px;background:#26302a;overflow:hidden;pointer-events:none}
-.played{position:absolute;left:0;top:0;bottom:0;background:rgba(255,255,255,.12);pointer-events:none}
-.mark{position:absolute;top:0;height:100%;opacity:.95;border-left:1px solid rgba(255,255,255,.45);border-right:1px solid rgba(0,0,0,.35)}
-.playhead{position:absolute;top:5px;bottom:5px;width:2px;background:#ffffff;pointer-events:none;margin-left:-1px;box-shadow:0 0 6px rgba(255,255,255,.8)}
-.timeline input{position:absolute;inset:0;width:100%;height:38px;margin:0;appearance:none;background:transparent;cursor:pointer}
-.timeline input::-webkit-slider-runnable-track{height:38px;background:transparent}
-.timeline input::-webkit-slider-thumb{appearance:none;width:10px;height:38px;background:transparent}
-.timeline input::-moz-range-thumb{width:10px;height:38px;background:transparent;border:0}
-.thin{position:relative;height:10px;margin:3px 8px}
-.thin .bg{position:absolute;inset:0;border-radius:4px;background:#202824}
-.thin .mark{border:0;border-radius:2px}
-.toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding-top:10px;margin-top:4px;border-top:1px solid #222b26}
-.group{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-.control{border:1px solid #35423a;background:#1f2722;border-radius:8px;height:34px;padding:0 12px;font-size:12px;white-space:nowrap;transition:background .15s,border-color .15s}
-.control:hover{background:#29362e;border-color:#537360}
-.control[aria-pressed="true"]{background:#244333;border-color:#68c493;color:#c9f6df;font-weight:600}
-.play{background:#a9e8c8;border-color:#a9e8c8;color:#112319;min-width:82px;font-weight:700}
-.play:hover{background:#c5f3dc;border-color:#c5f3dc;color:#112319}
-.clock{font-variant-numeric:tabular-nums;font-size:12px;color:#dceae1;white-space:nowrap;padding:0 4px}
-.segmented{display:flex;gap:2px;background:#101512;border:1px solid #35423a;border-radius:8px;padding:2px}
-.segmented button{border:0;background:transparent;color:var(--muted);font-size:11px;padding:6px 10px;border-radius:5px}
-.segmented button[aria-pressed="true"]{color:#c9f6df;background:#274736;font-weight:600}
-.rate{height:34px;padding:0 8px;background:#1f2722;border:1px solid #35423a;border-radius:8px;font-size:12px}
-.chips{display:flex;gap:6px;overflow-x:auto;padding:10px 2px 4px;scrollbar-width:thin}
-.chip{flex:none;height:28px;padding:0 9px;border:1px solid #324138;border-radius:6px;background:#1a231e;font-size:11px;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:5px;transition:background .15s,border-color .15s}
-.chip:hover{background:#25332b;border-color:#5a7d69}
-.chip i{width:8px;height:8px;border-radius:2px;display:inline-block}
-.chip.active{background:#2d4f3d;border-color:#88d6ae;color:#ffffff;font-weight:650}
-.legend{display:flex;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin-top:8px}
-.legend span{display:flex;align-items:center;gap:6px}
-.legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
-.now{padding:10px 12px;margin-top:10px;border-radius:8px;background:#111613;border:1px solid #242e28;color:#d6e4db;font-size:12px;line-height:1.65;min-height:40px}
-.hint{font-size:11px;color:var(--dim);line-height:1.6;margin-top:8px}
-.notice{font-size:12px;line-height:1.65;color:#f3d6b2;background:#262018;border:1px solid #57452c;border-radius:10px;padding:10px 14px;margin-top:12px}
-details{margin-top:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
-summary{padding:12px 16px;cursor:pointer;font-weight:650;font-size:13px}
-.table-wrap{overflow-x:auto;padding:0 8px 12px}
-table{border-collapse:collapse;width:100%;font-size:12px;min-width:820px}
-th,td{border-top:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:top;line-height:1.55}
-th{color:var(--muted);font-weight:600;font-size:11px;white-space:nowrap}
+.video-time{font-variant-numeric:tabular-nums;color:var(--muted);font-size:11px;white-space:nowrap}
+.viewport{height:clamp(280px,calc(100dvh - 345px),620px);background:#090c0a;display:grid;place-items:center;cursor:pointer;position:relative}
+video{position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;background:#090c0a}
+.badge{position:absolute;left:8px;top:8px;font-size:11px;padding:2px 7px;border-radius:5px;background:rgba(16,19,18,.84);border:1px solid var(--line);pointer-events:none}
+
+.deck{border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:8px 10px}
+.lane{display:grid;grid-template-columns:64px minmax(0,1fr);align-items:center;gap:8px}
+.lane-name{font-size:10px;color:var(--muted);text-align:right;white-space:nowrap}
+.timeline{position:relative;height:28px}
+.track{position:absolute;left:6px;right:6px;top:9px;height:10px;border-radius:4px;background:#2c3530;overflow:hidden;pointer-events:none}
+.mark{position:absolute;top:0;height:100%;opacity:.92;border-left:1px solid rgba(255,255,255,.35)}
+.playhead{position:absolute;top:4px;bottom:4px;width:2px;background:#fff;pointer-events:none;margin-left:-1px}
+.timeline input{position:absolute;inset:0;width:100%;height:28px;margin:0;appearance:none;background:transparent;cursor:pointer}
+.timeline input::-webkit-slider-runnable-track{height:28px;background:transparent}
+.timeline input::-webkit-slider-thumb{appearance:none;width:4px;height:28px;background:transparent}
+.timeline input::-moz-range-thumb{width:4px;height:28px;background:transparent;border:0}
+.thin{position:relative;height:8px;margin:2px 6px}
+.thin .bg{position:absolute;inset:0;border-radius:3px;background:#222927}
+.thin .mark{border:0}
+.toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:6px}
+.group{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.control{border:1px solid #36413a;background:#202722;border-radius:6px;height:30px;padding:0 10px;font-size:11.5px;white-space:nowrap}
+.control:hover{background:#2a362e;border-color:#55705d}
+.control[aria-pressed="true"]{background:#2a4737;border-color:var(--accent);color:#d7f9e7}
+.play{background:#b0eacb;border-color:#b0eacb;color:#17271e;min-width:72px;font-weight:700}
+.play:hover{background:#caefda;color:#17271e}
+.clock{font-variant-numeric:tabular-nums;font-size:11.5px;color:#dce9e1;white-space:nowrap}
+.segmented{display:flex;gap:2px;background:#121713;border:1px solid #36413a;border-radius:6px;padding:2px}
+.segmented button{border:0;background:transparent;color:var(--muted);font-size:11px;padding:4px 7px;border-radius:4px}
+.segmented button[aria-pressed="true"]{color:#c8efda;background:#2a4737}
+.rate{height:28px;padding:0 6px;background:#202722;border:1px solid #36413a;border-radius:6px;font-size:11px}
+.chips{display:flex;gap:5px;overflow-x:auto;padding:7px 2px 2px;scrollbar-width:thin}
+.chip{flex:none;height:24px;padding:0 7px;border:1px solid #35453b;border-radius:5px;background:#1b251e;font-size:11px;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:4px}
+.chip i{width:6px;height:6px;border-radius:2px;display:inline-block}
+.chip.active{background:#355344;border-color:#7fb197}
+.chip.has-fb{border-color:#b79144}
+.legend{display:flex;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:10.5px;margin-top:6px}
+.legend span{display:flex;align-items:center;gap:4px}
+.legend i{width:8px;height:8px;border-radius:2px;display:inline-block}
+.hint{font-size:10.5px;color:var(--dim);line-height:1.5;margin-top:5px}
+
+/* RIGHT SIDEBAR: AUTO-FOLLOW REPLACED SEGMENTS + FEEDBACK INPUTS */
+.right-rail{border-left:1px solid var(--line);background:#121614;display:flex;flex-direction:column;min-height:0}
+.right-tools{flex:none;padding:8px 12px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:7px;background:#141917}
+.right-tools-row{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.chk{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--muted);cursor:pointer;user-select:none}
+.chk input{accent-color:var(--accent);margin:0}
+.btn-copy{width:100%;height:32px;border-radius:7px;border:1px solid #4d7d63;background:#213a2d;color:#d6f7e5;font-size:12px;font-weight:650;display:flex;align-items:center;justify-content:center;gap:6px}
+.btn-copy:hover{background:#294938;border-color:var(--accent)}
+.btn-copy.has-items{background:#2d523e;border-color:var(--accent)}
+.btn-mini{height:24px;padding:0 8px;border:1px solid var(--line2);background:#1c221f;border-radius:5px;font-size:10.5px;color:var(--muted)}
+.btn-mini:hover{color:var(--ink);border-color:#586e60}
+.btn-mini.active{background:#2d3d33;color:var(--accent);border-color:var(--accent)}
+
+.seg-list{flex:1;overflow-y:auto;padding:8px 10px 16px;display:flex;flex-direction:column;gap:8px;scrollbar-width:thin}
+.seg-card{border:1px solid var(--line);border-radius:9px;background:var(--surface);padding:9px 10px;display:flex;flex-direction:column;gap:6px;transition:border-color .15s,background .15s,box-shadow .15s}
+.seg-card:hover{border-color:#3e4f45}
+.seg-card.active{border-color:var(--accent);background:#1a2620;box-shadow:0 0 0 1px rgba(169,232,200,.25)}
+.seg-card.has-fb{border-left:3px solid var(--warn)}
+.seg-card.active.has-fb{border-color:var(--accent);border-left:3px solid var(--warn)}
+.seg-head{display:flex;align-items:center;justify-content:space-between;gap:6px;cursor:pointer}
+.seg-head-l{display:flex;align-items:center;gap:6px;min-width:0}
+.seg-id{font-weight:750;font-size:12.5px;color:var(--ink)}
+.seg-time{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.seg-play{border:1px solid #35463b;background:#1e2822;color:#b9e6ce;border-radius:4px;padding:1px 6px;font-size:10.5px}
+.seg-play:hover{background:#2c4034;border-color:var(--accent)}
+.seg-rw-mini{font-size:11px;line-height:1.45;padding:4px 7px;border-radius:5px;background:rgba(240,211,107,.08);border:1px solid rgba(240,211,107,.24);color:#ebdca3}
+.seg-rw-mini s{color:#a8918d}
+.seg-what{font-size:11px;color:var(--muted);line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.seg-input{width:100%;min-height:46px;resize:vertical;border:1px solid #303a34;border-radius:6px;background:#101412;color:var(--ink);padding:6px 8px;font-size:12px;line-height:1.45}
+.seg-input::placeholder{color:#617067}
+.seg-input:focus{border-color:var(--accent);background:#0d110f}
+.seg-card.has-fb .seg-input{border-color:#7d6635;background:#17150e}
+.seg-foot{display:flex;align-items:center;justify-content:space-between;font-size:10px;color:var(--dim)}
+.seg-saved{color:var(--warn)}
+
+.notice{font-size:12px;line-height:1.6;color:#f2c3b9;background:#2b201e;border:1px solid #57392f;border-radius:8px;padding:8px 10px}
+.notice ul{margin:4px 0 0;padding-left:16px}
+details{border:1px solid var(--line);border-radius:9px;background:var(--surface)}
+summary{padding:9px 12px;cursor:pointer;font-weight:650;font-size:12px;color:var(--muted)}
+.table-wrap{overflow-x:auto;padding:0 6px 8px}
+table{border-collapse:collapse;width:100%;font-size:11.5px;min-width:740px}
+th,td{border-top:1px solid var(--line);padding:6px;text-align:left;vertical-align:top;line-height:1.45}
+th{color:var(--muted);font-weight:600;font-size:10.5px;white-space:nowrap}
 td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
 tr.row{cursor:pointer}
-tr.row:hover{background:#1e2621}
-tr.row.active-row{background:#1f3027}
-.tag{display:inline-block;padding:2px 7px;border-radius:4px;font-size:10px;font-weight:650;color:#0e1210;white-space:nowrap}
-.rw{color:#f5db8a}
-.rw s{color:#8c8279}
-@media(max-width:760px){
-  .top{padding:12px 14px}.workspace{padding:12px 10px}
-  .players{gap:8px}.viewport{height:auto;aspect-ratio:9/16;max-height:54svh}
-  .lane{grid-template-columns:52px minmax(0,1fr);gap:6px}.lane-name{font-size:10px}
+tr.row:hover{background:#1f2622}
+.tag{display:inline-block;padding:1px 5px;border-radius:4px;font-size:10px;color:#101312;white-space:nowrap;font-weight:650}
+.rw{color:#e8d48f}.rw s{color:#9a8f86}
+
+.toast{position:fixed;bottom:18px;right:18px;background:#244433;border:1px solid var(--accent);color:#eefaf3;padding:9px 14px;border-radius:8px;font-size:12px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.45);opacity:0;transform:translateY(8px);pointer-events:none;transition:opacity .18s,transform .18s;z-index:99}
+.toast.show{opacity:1;transform:translateY(0)}
+
+@media(max-width:1180px){
+  body{overflow:auto;height:auto}
+  .top{grid-template-columns:1fr;gap:8px}
+  .stats{flex-wrap:wrap}
+  .shell,.shell.single-mode{grid-template-columns:1fr;overflow:visible}
+  .left-rail{border-right:0;border-bottom:1px solid var(--line);max-height:220px}
+  .right-rail{border-left:0;border-top:1px solid var(--line);max-height:520px}
+  .viewport{height:auto;aspect-ratio:9/16;max-height:58svh}
 }
 </style>
 </head>
 <body>
 <header class="top">
-  <div>
-    <h1 id="title"></h1>
-    <p class="meta" id="meta"></p>
+  <div class="brand-box"><h1 id="title"></h1><p class="meta" id="meta"></p></div>
+  <div class="top-rw" id="top-rw" aria-live="polite">
+    <span class="top-rw-badge" id="top-rw-badge">改词对照</span>
+    <div class="top-rw-body" id="top-rw-body"></div>
   </div>
   <div class="stats" id="stats"></div>
 </header>
-<main class="workspace">
-  <div class="players">
-    <section class="player" id="card-src">
-      <div class="player-title">
-        <span class="player-label" id="lbl-src">原片</span>
-        <span class="video-time" id="t-src">00:00.00 / 00:00.00</span>
-      </div>
-      <div class="viewport" data-play>
-        <video id="src" playsinline preload="metadata"></video>
-        <span class="badge" id="b-src">原片</span>
-      </div>
-    </section>
-    <section class="player edited" id="card-out">
-      <div class="player-title">
-        <span class="player-label" id="lbl-out">替换成片</span>
-        <span class="video-time" id="t-out">00:00.00 / 00:00.00</span>
-      </div>
-      <div class="viewport" data-play>
-        <video id="out" playsinline preload="metadata"></video>
-        <span class="badge" id="b-out">原片画面</span>
-      </div>
-    </section>
-  </div>
 
-  <div class="deck">
-    <div class="lane">
-      <span class="lane-name">替换进度轴</span>
-      <div class="timeline">
-        <div class="track" id="marks"><div class="played" id="played"></div></div>
-        <div class="playhead" id="ph"></div>
-        <input id="seek" type="range" min="0" max="100" step="0.01" value="0" aria-label="同步进度条">
-      </div>
+<div class="shell" id="shell">
+  <aside class="left-rail" id="left-rail">
+    <div class="rail-head">
+      <h2 id="left-title">批量视频</h2>
+      <span class="rail-sub" id="left-sub"></span>
     </div>
-    <div class="lane">
-      <span class="lane-name">Suno 改词</span>
-      <div class="thin"><div class="bg"></div><div id="audio-marks"></div></div>
-    </div>
-    <div class="lane" id="stamp-lane" hidden>
-      <span class="lane-name">水印盖章</span>
-      <div class="thin"><div class="bg"></div><div id="stamps"></div></div>
+    <div class="video-list" id="video-list"></div>
+  </aside>
+
+  <main class="center-stage">
+    <div class="players">
+      <section class="player">
+        <div class="player-title"><span class="player-label">原片</span><span class="video-time" id="t-src"></span></div>
+        <div class="viewport" data-play><video id="src" playsinline preload="auto"></video><span class="badge" id="b-src">原片</span></div>
+      </section>
+      <section class="player edited">
+        <div class="player-title"><span class="player-label" id="out-label">成片</span><span class="video-time" id="t-out"></span></div>
+        <div class="viewport" data-play><video id="out" playsinline preload="auto"></video><span class="badge" id="b-out"></span></div>
+      </section>
     </div>
 
-    <div class="toolbar">
-      <div class="group">
-        <button class="control play" id="play">▶ 播放</button>
-        <button class="control" id="prev" title="快捷键 ←">⟨ 上一段</button>
-        <button class="control" id="next" title="快捷键 →">下一段 ⟩</button>
-        <button class="control" id="only-swapped" aria-pressed="false" title="播放完当前替换段后自动跳至下一处替换段，省去等待未改动段落">⏩ 仅连播替换段</button>
-        <span class="clock" id="clock">00:00.00 / 00:00.00</span>
-      </div>
-      <div class="group">
-        <span style="font-size:11px;color:var(--muted)">听哪边</span>
-        <div class="segmented" id="audio">
-          <button data-a="src" aria-pressed="false">原片</button>
-          <button data-a="out" aria-pressed="true">成片</button>
-          <button data-a="mute" aria-pressed="false">静音</button>
+    <div class="deck">
+      <div class="lane"><span class="lane-name">画面换镜</span>
+        <div class="timeline"><div class="track" id="marks"></div><div class="playhead" id="ph"></div>
+          <input id="seek" type="range" min="0" max="100" step="0.001" value="0" aria-label="按时间定位"></div></div>
+      <div class="lane"><span class="lane-name">Suno 改词</span><div class="thin"><div class="bg"></div><div id="mutes"></div></div></div>
+      <div class="lane"><span class="lane-name">水印盖章</span><div class="thin"><div class="bg"></div><div id="stamps"></div></div></div>
+      <div class="toolbar">
+        <div class="group">
+          <button class="control play" id="play">▶ 播放</button>
+          <button class="control" id="prev" title="上一处替换段">⟨ 上一处</button>
+          <button class="control" id="next" title="下一处替换段">下一处 ⟩</button>
+          <button class="control" id="only-swapped" aria-pressed="false" title="只连续播放替换与改词片段，自动跳过原片未改段">仅连播替换段</button>
+          <span class="clock" id="clock"></span>
         </div>
-        <select class="rate" id="rate" aria-label="倍速">
-          <option value="0.5">0.5x</option>
-          <option value="0.75">0.75x</option>
-          <option value="1" selected>1.0x</option>
-          <option value="1.25">1.25x</option>
-          <option value="1.5">1.5x</option>
-          <option value="2">2.0x</option>
-        </select>
+        <div class="group">
+          <span style="font-size:11px;color:var(--muted)">声音</span>
+          <div class="segmented" id="audio">
+            <button data-a="src" aria-pressed="false">原片</button><button data-a="out" aria-pressed="true">成片</button><button data-a="mute" aria-pressed="false">静音</button>
+          </div>
+          <select class="rate" id="rate"><option>0.5</option><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option></select>
+        </div>
       </div>
+      <div class="chips" id="chips"></div>
+      <div class="legend" id="legend"></div>
+      <p class="hint">原时间轴 0.000s 帧同步对齐。空格播放/暂停，←/→ 跳上一处/下一处，Shift+←/→ 逐帧（在右侧输入框打字时自动屏蔽快捷键）。</p>
     </div>
 
-    <div class="chips" id="chips"></div>
-    <div class="legend" id="legend"></div>
-    <div class="now" id="now" aria-live="polite"></div>
-    <p class="hint">快捷键：<code>Space</code> 播放/暂停 · <code>← / →</code> 跳上一处/下一处替换段 · <code>Shift + ← / →</code> 逐帧步进（1/24 秒） · 开启「⏩ 仅连播替换段」可连续审阅全部 17 处替换画面与改词段落。</p>
-  </div>
+    <div class="notice" id="notice" hidden></div>
+    <details><summary>逐段技术明细（展开查看全表）</summary><div class="table-wrap"><table>
+      <thead><tr><th>段/窗</th><th>处理</th><th>时间段</th><th>时长</th><th>画面内容</th><th>Suno 改词</th><th>渠道 / 说明</th></tr></thead>
+      <tbody id="rows"></tbody></table></div></details>
+  </main>
 
-  <div class="notice" id="notice" hidden></div>
-
-  <details open>
-    <summary>全部替换段明细（点击任意一行立即同步跳转）</summary>
-    <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>段号</th>
-            <th>类型</th>
-            <th>时间区间</th>
-            <th>时长</th>
-            <th>替换内容</th>
-            <th>改词 / 字幕</th>
-            <th>通道与说明</th>
-          </tr>
-        </thead>
-        <tbody id="rows"></tbody>
-      </table>
+  <aside class="right-rail">
+    <div class="rail-head">
+      <h2 id="right-title">替换段审片</h2>
+      <span class="rail-sub" id="right-sub"></span>
     </div>
-  </details>
-</main>
+    <div class="right-tools">
+      <div class="right-tools-row">
+        <label class="chk"><input type="checkbox" id="auto-follow" checked> 跟随播放自动跳转</label>
+        <div style="display:flex;gap:4px">
+          <button class="btn-mini" id="filter-fb" title="只看已填写修改意见的段">只看意见</button>
+          <button class="btn-mini" id="clear-fb" title="清空当前视频意见">清空本片</button>
+        </div>
+      </div>
+      <button class="btn-copy" id="copy-fb">📋 一键复制全部修改意见（0）</button>
+    </div>
+    <div class="seg-list" id="seg-list"></div>
+  </aside>
+</div>
+<div class="toast" id="toast"></div>
 
-<script type="application/json" id="data">__DATA__</script>
+<script type="application/json" id="data">__PAYLOAD__</script>
 <script>
-const D = JSON.parse(document.getElementById('data').textContent);
+const P = JSON.parse(document.getElementById('data').textContent);
+const BOARDS = P.boards || [P];
 const $ = id => document.getElementById(id);
 const src = $('src'), out = $('out');
-const COLOR = k => getComputedStyle(document.documentElement).getPropertyValue('--k-' + k).trim();
-const fmt = t => {
-  t = Math.max(0, t || 0);
-  const m = Math.floor(t / 60), s = t - m * 60;
-  return `${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}`;
-};
-const dur = D.originalDuration;
+const COLOR = k => getComputedStyle(document.documentElement).getPropertyValue('--k-' + k).trim() || '#77ba95';
+const fmt = t => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = t - m * 60; return `${String(m).padStart(2,'0')}:${s.toFixed(2).padStart(5,'0')}`; };
+const fmtShort = t => { t = Math.max(0, t || 0); const m = Math.floor(t / 60), s = Math.floor(t - m * 60); return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`; };
+const esc = s => String(s || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-// Header & stats
-$('title').textContent = `换品对比看板 · ${D.title}`;
-$('lbl-src').textContent = `原片（${D.brandFrom}）`;
-$('lbl-out').textContent = `替换成片（${D.brandTo}）`;
-const replacedSec = D.rows.reduce((s, r) => s + (r.src[1] - r.src[0]), 0);
-const regenCount = D.rows.filter(r => r.kind === 'regen').length;
-const statsItems = [
-  [fmt(dur), '总时长（逐帧等长）'],
-  [`${D.rows.length} 段`, `视觉换镜（${replacedSec.toFixed(1)} 秒 / ${(replacedSec / dur * 100).toFixed(1)}%）`],
-  [`${regenCount} 段`, '单镜定向补做'],
-  [`${D.audioWindows.length} 处`, `Suno 改词（$${D.audioCost.toFixed(4)}）`],
-  [`${D.knownDefects.length} 处`, '轻微备注瑕疵'],
-];
-$('stats').innerHTML = statsItems.map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join('');
-$('meta').textContent = `${D.id} · ${D.brandFrom} → ${D.brandTo} · 24 fps 精确同步对比（绿色=首生换镜，紫色=定向补做，金色=换镜+Suno改词）`;
-
-src.src = D.source;
-out.src = D.edited;
-
-// Timeline marks
-const pct = t => (t / dur * 100) + '%';
-function addMark(parent, a, b, color, title) {
-  const d = document.createElement('div');
-  d.className = 'mark';
-  d.style.left = pct(a);
-  d.style.width = `max(3px, ${((b - a) / dur * 100)}%)`;
-  d.style.background = color;
-  if (title) d.title = title;
-  parent.appendChild(d);
-}
-D.rows.forEach(r => addMark($('marks'), r.src[0], r.src[1], COLOR(r.kind), `${r.slot} [${D.kindLabel[r.kind]}] ${fmt(r.src[0])}–${fmt(r.src[1])} · ${r.what}`));
-D.audioWindows.forEach(w => addMark($('audio-marks'), w.start, w.end, COLOR('audio'), `${w.id} Suno 改词 ${fmt(w.start)}–${fmt(w.end)}`));
-if (D.stamped.length) {
-  $('stamp-lane').hidden = false;
-  D.stamped.forEach(s => addMark($('stamps'), s[0], s[1], COLOR('stamp'), '漂浮水印替换'));
+function diffPairHtml(oldStr, newStr) {
+  const a = String(oldStr || '').trim().split(/\s+/).filter(Boolean);
+  const b = String(newStr || '').trim().split(/\s+/).filter(Boolean);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i].toLowerCase() === b[i].toLowerCase()) i++;
+  let j = 0;
+  while (j < a.length - i && j < b.length - i && a[a.length - 1 - j].toLowerCase() === b[b.length - 1 - j].toLowerCase()) j++;
+  const wrap = (arr, start, end) => {
+    const pre = arr.slice(0, start).map(esc).join(' ');
+    const mid = arr.slice(start, arr.length - end).map(esc).join(' ');
+    const suf = end > 0 ? arr.slice(arr.length - end).map(esc).join(' ') : '';
+    return [pre, mid ? `<mark>${mid}</mark>` : '', suf].filter(Boolean).join(' ');
+  };
+  return `<span class="rw-old">${wrap(a, i, j) || esc(oldStr)}</span><span class="rw-arr">→</span><span class="rw-new">${wrap(b, i, j) || esc(newStr)}</span>`;
 }
 
-$('legend').innerHTML = [
-  ['replace', '首生一次通过换镜'],
-  ['regen', '局部单镜定向补做'],
-  ['both', '视觉换镜 + Suno 改词/改字幕'],
-  ['audio', 'Suno 局部改词窗口'],
-].map(([k, label]) => `<span><i style="background:${COLOR(k)}"></i>${label}</span>`).join('');
-
-// Quick-jump chips
-$('chips').innerHTML = D.rows.map((r, i) =>
-  `<button class="chip" data-i="${i}" title="${r.what}"><i style="background:${COLOR(r.kind)}"></i>${r.slot} · ${fmt(r.src[0])}</button>`
-).join('');
-$('chips').onclick = e => {
-  const b = e.target.closest('.chip');
-  if (b) jumpToSegment(+b.dataset.i);
-};
-
-// Known defects notice
-if (D.knownDefects.length) {
-  $('notice').hidden = false;
-  $('notice').innerHTML = '<b>终检轻微备注（非阻塞）</b>：' + D.knownDefects.map(x => `<span>${x}</span>`).join('；');
+// Persistent feedback store
+const LS_KEY = 'nutrisecret_song_board_feedback_v1:' + BOARDS.map(b => b.id).join(',');
+let feedback = {};
+try { feedback = JSON.parse(localStorage.getItem(LS_KEY) || '{}') || {}; } catch { feedback = {}; }
+let saveTimer = null;
+function persistFeedback() {
+  try { localStorage.setItem(LS_KEY, JSON.stringify(feedback)); } catch {}
+  if (!P.apiEnabled) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    fetch('/api/feedback', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(feedback) }).catch(() => {});
+  }, 280);
+}
+if (P.apiEnabled) {
+  fetch('/api/feedback').then(r => r.ok ? r.json() : null).then(serverData => {
+    if (!serverData || typeof serverData !== 'object') return;
+    let merged = false;
+    for (const [vid, segs] of Object.entries(serverData)) {
+      if (!segs || typeof segs !== 'object') continue;
+      feedback[vid] = feedback[vid] || {};
+      for (const [slot, txt] of Object.entries(segs)) {
+        if (txt && !feedback[vid][slot]) { feedback[vid][slot] = txt; merged = true; }
+      }
+    }
+    if (merged) {
+      try { localStorage.setItem(LS_KEY, JSON.stringify(feedback)); } catch {}
+      renderVideoList();
+      renderSegCards();
+      updateCopyButton();
+    }
+  }).catch(() => {});
 }
 
-// Table
-const esc = s => String(s || '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-$('rows').innerHTML = D.rows.map((r, i) => `
-  <tr class="row" data-i="${i}">
-    <td><b>${r.slot}</b></td>
-    <td><span class="tag" style="background:${COLOR(r.kind)}">${D.kindLabel[r.kind]}</span></td>
-    <td class="num">${fmt(r.src[0])} – ${fmt(r.src[1])}</td>
-    <td class="num">${r.dur.toFixed(2)}s</td>
-    <td>${esc(r.what)}</td>
-    <td class="rw">${r.rewrites.length ? r.rewrites.map(x => `<s>${esc(x.old)}</s><br>→ ${esc(x.new)}`).join('<br>') : '<span style="color:var(--dim)">原声保持</span>'}</td>
-    <td>${esc(r.model)}<br><span style="color:var(--muted)">${esc(r.note)}</span>${r.issue ? `<br><span style="color:#f3b5a7">${esc(r.issue)}</span>` : ''}</td>
-  </tr>
-`).join('');
-$('rows').onclick = e => {
-  const tr = e.target.closest('tr.row');
-  if (tr) jumpToSegment(+tr.dataset.i);
-};
+function getFb(vid, slot) { return ((feedback[vid] || {})[slot] || '').trim(); }
+function setFb(vid, slot, val) {
+  feedback[vid] = feedback[vid] || {};
+  if (val.trim()) feedback[vid][slot] = val;
+  else delete feedback[vid][slot];
+  if (Object.keys(feedback[vid]).length === 0) delete feedback[vid];
+  persistFeedback();
+}
+function videoFbCount(vid) { return Object.values(feedback[vid] || {}).filter(v => String(v || '').trim()).length; }
+function totalFbCount() { return BOARDS.reduce((s, b) => s + videoFbCount(b.id), 0); }
 
-// Synchronized playback
+let toastTimer = null;
+function showToast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+}
+
+let activeBoardIdx = 0;
+let D = BOARDS[0];
+let dur = D.originalDuration;
 let playing = false;
 let audioSide = 'out';
 let onlySwapped = false;
+let lastActiveKey = null;
+let onlyFbFilter = false;
+
 const lead = () => audioSide === 'src' ? src : out;
 const follower = () => audioSide === 'src' ? out : src;
-const rowIndexAt = t => D.rows.findIndex(r => t >= r.src[0] && t < r.src[1]);
-const audioAt = t => D.audioWindows.find(w => t >= w.start && t < w.end);
+const rowAt = t => D.rows.find(r => t >= r.src[0] && t < r.src[1]);
+const audioWinAt = t => (D.audioWindows || []).find(w => t >= w.lyricStart && t < w.lyricEnd) || (D.audioWindows || []).find(w => t >= w.start && t < w.end);
 
 function applyRate() {
   const r = Number($('rate').value) || 1;
-  src.playbackRate = r;
-  out.playbackRate = r;
+  src.playbackRate = r; out.playbackRate = r;
 }
-
-function safePlay(v) {
+function startVideo(v) {
   const p = v.play();
   if (p && p.catch) p.catch(() => { if (v === lead()) setPlaying(false); });
 }
-
 function syncFollower(force = false) {
   const l = lead(), f = follower();
-  if (force || Math.abs(f.currentTime - l.currentTime) > 0.08) {
-    f.currentTime = l.currentTime;
-  }
-  if (playing && f.paused) safePlay(f);
+  const target = Math.min(Math.max(0, l.currentTime), Math.max(0.05, (f === out ? D.editedDuration : dur) - 0.05));
+  if (force || Math.abs(f.currentTime - target) > 0.12) f.currentTime = target;
+  if (playing && f.paused && !f.ended) startVideo(f);
 }
-
 function seekTo(t) {
-  t = Math.min(Math.max(0, t), Math.max(0, dur - 0.04));
+  t = Math.min(Math.max(0, t), Math.max(0.05, dur - 0.05));
   src.currentTime = t;
-  out.currentTime = t;
-  if (playing) syncFollower(true);
+  out.currentTime = Math.min(t, Math.max(0.05, D.editedDuration - 0.05));
   updateUI();
 }
-
-function jumpToSegment(idx) {
-  if (idx < 0 || idx >= D.rows.length) return;
-  const r = D.rows[idx];
-  // Start 0.35s before the cut so you can inspect the entry seam cleanly
-  seekTo(Math.max(0, r.src[0] - 0.35));
+function jump(item, autoPlay = false) {
+  if (!item) return;
+  const t = item.src ? item.src[0] : (item.lyricStart ?? item.start ?? 0);
+  seekTo(t + 0.02);
+  if (autoPlay && !playing) setPlaying(true);
 }
 
-function setPlaying(on) {
-  if (on && onlySwapped) {
-    const t = lead().currentTime;
-    const inside = D.rows.some(r => t >= r.src[0] - 0.5 && t <= r.src[1] + 0.5);
-    if (!inside) {
-      const nextIdx = D.rows.findIndex(r => r.src[0] > t);
-      jumpToSegment(nextIdx >= 0 ? nextIdx : 0);
-    }
+// Left sidebar: batch videos
+function renderVideoList() {
+  $('shell').classList.toggle('single-mode', BOARDS.length <= 1);
+  if (BOARDS.length <= 1) return;
+  const totalFb = totalFbCount();
+  $('left-title').textContent = `批量视频 (${BOARDS.length})`;
+  $('left-sub').textContent = totalFb ? `${totalFb} 条意见` : '点击即切换';
+  $('video-list').innerHTML = BOARDS.map((b, i) => {
+    const visCnt = b.rows.filter(r => !r.isAudioOnly).length;
+    const wCnt = (b.audioWindows || []).length;
+    const fbCnt = videoFbCount(b.id);
+    const active = i === activeBoardIdx ? ' active' : '';
+    return `<button class="v-item${active}" data-b="${i}">
+      <div class="v-row1">
+        <span class="v-idx">${String(i + 1).padStart(2, '0')}</span>
+        <span class="v-id" title="${esc(b.title)}">${esc(b.title)}</span>
+        ${fbCnt ? `<span class="v-fb-dot">${fbCnt} 意见</span>` : ''}
+      </div>
+      <div class="v-row2">
+        <span>${fmtShort(b.originalDuration)} · ${visCnt}换镜 · ${wCnt}改词窗</span>
+      </div>
+    </button>`;
+  }).join('');
+}
+$('video-list').onclick = e => {
+  const btn = e.target.closest('.v-item');
+  if (!btn) return;
+  const idx = +btn.dataset.b;
+  if (idx !== activeBoardIdx) loadBoard(idx);
+};
+
+function renderStats() {
+  const visRows = D.rows.filter(r => !r.isAudioOnly);
+  const swappedS = visRows.reduce((s, r) => s + (r.src[1] - r.src[0]), 0);
+  const regenCnt = visRows.filter(r => r.isRegen).length;
+  const items = [
+    [fmtShort(dur), '片长'],
+    [visRows.length + ' 段', '换镜 (' + (dur > 0 ? (swappedS / dur * 100).toFixed(1) : '0') + '%)'],
+    [(D.audioWindows || []).length + ' 窗', 'Suno 改词'],
+    [regenCnt + ' 段', '定向补做'],
+    [(D.knownDefects || []).length + ' 处', '已知瑕疵'],
+  ];
+  $('stats').innerHTML = items.map(([b, s]) => `<div class="stat"><b>${b}</b><span>${s}</span></div>`).join('');
+  $('meta').textContent = `${D.id} · ${D.brandFrom} → ${D.brandTo} · ${D.fps}fps 帧同步${D.audioCost ? ' · Suno $' + D.audioCost.toFixed(2) : ''}`;
+  $('out-label').textContent = D.brandTo || '成片';
+}
+
+function renderTopRewrite(r, w) {
+  const box = $('top-rw'), badge = $('top-rw-badge'), body = $('top-rw-body');
+  const wins = (D.audioWindows || []).filter(x => x.rewrites && x.rewrites.length);
+  const activeRewrites = (w && w.rewrites && w.rewrites.length) ? w.rewrites : ((r && r.rewrites && r.rewrites.length) ? r.rewrites : []);
+  if (activeRewrites.length) {
+    box.classList.add('has-rw');
+    const lbl = (r && w && !r.isAudioOnly) ? `${r.slot} / ${w.id} 改词` : ((w ? w.id : r.slot) + ' 改词');
+    badge.textContent = lbl;
+    body.innerHTML = activeRewrites.map(x => `<div class="top-rw-line">${diffPairHtml(x.old, x.new)}</div>`).join('');
+    return;
   }
-  if (on && lead().ended) seekTo(0);
-  playing = on;
-  $('play').textContent = on ? '❚❚ 暂停' : '▶ 播放';
-  applyRate();
-  if (on) {
-    safePlay(lead());
-    syncFollower(true);
+  box.classList.remove('has-rw');
+  if (r && !r.isAudioOnly) {
+    badge.textContent = `${r.slot} · 纯换画面`;
+    const nextW = wins.find(x => x.lyricStart > r.src[0]);
+    body.innerHTML = `<div class="top-rw-empty"><span>当前段原曲保留，无改词。</span>` +
+      (wins.length ? `<span>Suno 改词窗：</span>` + wins.map(x => `<button class="rw-jump-pill" data-wid="${esc(x.id)}">${esc(x.id)}</button>`).join('') : '<span>本片无改词</span>') +
+      (nextW ? `<button class="rw-jump-pill" data-wid="${esc(nextW.id)}">下一改词 ${esc(nextW.id)} ⟩</button>` : '') + `</div>`;
   } else {
-    src.pause();
-    out.pause();
+    badge.textContent = '原片画面';
+    body.innerHTML = `<div class="top-rw-empty"><span>当前播放原片。</span>` +
+      (wins.length ? `<span>本片 ${wins.length} 处 Suno 改词（点击直达）：</span>` + wins.map(x => `<button class="rw-jump-pill" data-wid="${esc(x.id)}">${esc(x.id)}</button>`).join('') : '<span>本片无改词</span>') + `</div>`;
+  }
+}
+$('top-rw-body').onclick = e => {
+  const b = e.target.closest('.rw-jump-pill');
+  if (!b) return;
+  const w = (D.audioWindows || []).find(x => x.id === b.dataset.wid);
+  if (w) jump(w, false);
+};
+
+function drawAxis() {
+  $('marks').innerHTML = ''; $('mutes').innerHTML = ''; $('stamps').innerHTML = '';
+  const pct = t => (dur > 0 ? (t / dur * 100) : 0) + '%';
+  const bar = (el, a, b, color, title) => {
+    const d = document.createElement('div'); d.className = 'mark';
+    d.style.left = pct(a); d.style.width = `max(2px, ${dur > 0 ? ((b - a) / dur * 100) : 0}%)`;
+    d.style.background = color; if (title) d.title = title; el.appendChild(d);
+  };
+  D.rows.filter(r => !r.isAudioOnly).forEach(r => bar($('marks'), r.src[0], r.src[1], COLOR(r.kind), `${r.slot} ${D.kindLabel[r.kind]} ${fmt(r.src[0])}–${fmt(r.src[1])}`));
+  (D.audioWindows || []).forEach(w => bar($('mutes'), w.lyricStart, w.lyricEnd, COLOR('audio'), `${w.id} 改词：` + (w.rewrites || []).map(x => x.old + ' → ' + x.new).join('；')));
+  const wm = D.productWm || 'NUTRISECRET';
+  (D.stamped || []).forEach(s => bar($('stamps'), s[0], s[1], COLOR('stamp'), `水印盖 ${wm}`));
+  $('legend').innerHTML =
+    `<span><i style="background:${COLOR('replace')}"></i>首生换镜</span>` +
+    `<span><i style="background:${COLOR('regen')}"></i>定向补做</span>` +
+    `<span><i style="background:${COLOR('both')}"></i>换镜+改词</span>` +
+    `<span><i style="background:${COLOR('audio')}"></i>Suno 改词窗</span>` +
+    `<span><i style="background:${COLOR('stamp')}"></i>水印盖 ${esc(wm)}</span>`;
+  $('chips').innerHTML = D.rows.map((r, i) => {
+    const hasFb = getFb(D.id, r.slot) ? ' has-fb' : '';
+    return `<button class="chip${hasFb}" data-i="${i}"><i style="background:${COLOR(r.kind)}"></i>${esc(r.slot)} ${fmtShort(r.src[0])}</button>`;
+  }).join('');
+}
+$('chips').onclick = e => { const b = e.target.closest('.chip'); if (b) jump(D.rows[+b.dataset.i]); };
+
+function renderTable() {
+  $('rows').innerHTML = D.rows.map((r, i) =>
+    `<tr class="row" data-i="${i}"><td><b>${esc(r.slot)}</b></td><td><span class="tag" style="background:${COLOR(r.kind)}">${D.kindLabel[r.kind] || r.kind}</span></td>` +
+    `<td class="num">${fmt(r.src[0])}–${fmt(r.src[1])}</td><td class="num">${r.dur.toFixed(2)}s</td>` +
+    `<td>${esc(r.what)}</td><td class="rw">${(r.rewrites || []).map(x => `<s>${esc(x.old)}</s> → ${esc(x.new)}`).join('<br>')}</td>` +
+    `<td>${esc(r.model)}<br><span style="color:var(--muted)">${esc(r.note)}</span>${r.issue ? '<br><span style="color:#f2b9ac">' + esc(r.issue) + '</span>' : ''}</td></tr>`
+  ).join('');
+}
+$('rows').onclick = e => { const tr = e.target.closest('tr.row'); if (tr) jump(D.rows[+tr.dataset.i]); };
+
+function updateCopyButton() {
+  const n = totalFbCount();
+  const btn = $('copy-fb');
+  btn.textContent = `📋 一键复制全部修改意见（${n}）`;
+  btn.classList.toggle('has-items', n > 0);
+  const curN = videoFbCount(D.id);
+  $('right-sub').textContent = curN ? `本片已写 ${curN} 条` : `共 ${D.rows.length} 项`;
+  if (BOARDS.length > 1) $('left-sub').textContent = n ? `${n} 条意见` : '点击即切换';
+}
+
+function renderSegCards() {
+  $('right-title').textContent = `替换段 / 改词审片 (${D.rows.length})`;
+  const list = onlyFbFilter ? D.rows.filter(r => getFb(D.id, r.slot)) : D.rows;
+  if (!list.length) {
+    $('seg-list').innerHTML = `<div style="padding:20px 10px;text-align:center;color:var(--muted);font-size:12px">${onlyFbFilter ? '本片暂无已填写的修改意见' : '本片无替换段'}</div>`;
+    updateCopyButton();
+    return;
+  }
+  $('seg-list').innerHTML = list.map(r => {
+    const fb = (feedback[D.id] || {})[r.slot] || '';
+    const hasFb = fb.trim().length > 0;
+    const rwHtml = r.rewrites && r.rewrites.length
+      ? `<div class="seg-rw-mini">${r.rewrites.map(x => `<s>${esc(x.old)}</s> → <b>${esc(x.new)}</b>`).join('<br>')}</div>` : '';
+    const whatHtml = r.what ? `<div class="seg-what" title="${esc(r.what)}">${esc(r.what)}</div>` : '';
+    return `<div class="seg-card${hasFb ? ' has-fb' : ''}" data-slot="${esc(r.slot)}">
+      <div class="seg-head" data-jump="${esc(r.slot)}">
+        <div class="seg-head-l">
+          <span class="seg-id">${esc(r.slot)}</span>
+          <span class="tag" style="background:${COLOR(r.kind)}">${D.kindLabel[r.kind] || r.kind}</span>
+          <span class="seg-time">${fmtShort(r.src[0])} · ${r.dur.toFixed(1)}s</span>
+        </div>
+        <button class="seg-play" data-play-slot="${esc(r.slot)}" title="跳到此段并播放">▶ 播</button>
+      </div>
+      ${rwHtml}
+      ${whatHtml}
+      <textarea class="seg-input" data-fb-slot="${esc(r.slot)}" rows="2" placeholder="对 ${esc(r.slot)} 有意见？直接写（如：换镜穿帮 / 唱词含糊 / 字幕错位…）">${esc(fb)}</textarea>
+      <div class="seg-foot">
+        <span>${fmtShort(r.src[0])}–${fmtShort(r.src[1])}</span>
+        <span class="seg-saved">${hasFb ? '● 已记录意见' : ''}</span>
+      </div>
+    </div>`;
+  }).join('');
+  updateCopyButton();
+}
+
+$('seg-list').addEventListener('click', e => {
+  const playBtn = e.target.closest('[data-play-slot]');
+  if (playBtn) {
+    e.stopPropagation();
+    const r = D.rows.find(x => x.slot === playBtn.dataset.playSlot);
+    if (r) jump(r, true);
+    return;
+  }
+  const head = e.target.closest('[data-jump]');
+  if (head) {
+    const r = D.rows.find(x => x.slot === head.dataset.jump);
+    if (r) jump(r, false);
+  }
+});
+
+$('seg-list').addEventListener('input', e => {
+  const ta = e.target.closest('textarea[data-fb-slot]');
+  if (!ta) return;
+  const slot = ta.dataset.fbSlot;
+  setFb(D.id, slot, ta.value);
+  const hasFb = ta.value.trim().length > 0;
+  const card = ta.closest('.seg-card');
+  if (card) {
+    card.classList.toggle('has-fb', hasFb);
+    const saved = card.querySelector('.seg-saved');
+    if (saved) saved.textContent = hasFb ? '● 已记录意见' : '';
+  }
+  const ci = D.rows.findIndex(x => x.slot === slot);
+  if (ci >= 0) {
+    const chip = $('chips').querySelector(`.chip[data-i="${ci}"]`);
+    if (chip) chip.classList.toggle('has-fb', hasFb);
+  }
+  renderVideoList();
+  updateCopyButton();
+});
+
+$('filter-fb').onclick = () => {
+  onlyFbFilter = !onlyFbFilter;
+  $('filter-fb').classList.toggle('active', onlyFbFilter);
+  renderSegCards();
+  highlightActiveCard(rowAt(lead().currentTime)?.slot || null, false);
+};
+
+$('clear-fb').onclick = () => {
+  if (!videoFbCount(D.id)) return;
+  if (!confirm(`确定清空 ${D.id} 的全部已写意见？`)) return;
+  delete feedback[D.id];
+  persistFeedback();
+  renderVideoList();
+  drawAxis();
+  renderSegCards();
+  showToast(`已清空 ${D.id} 的意见`);
+};
+
+function formatAllFeedback() {
+  const lines = [];
+  for (const b of BOARDS) {
+    const mapFb = feedback[b.id] || {};
+    const ordered = b.rows.filter(r => mapFb[r.slot] && mapFb[r.slot].trim()).map(r => `${r.slot}：${mapFb[r.slot].trim()}`);
+    if (ordered.length) lines.push(`${b.id}（${ordered.join('；')}）`);
+  }
+  return lines.join('\n');
+}
+
+$('copy-fb').onclick = async () => {
+  const txt = formatAllFeedback();
+  if (!txt) { showToast('还没有填写任何修改意见'); return; }
+  try {
+    await navigator.clipboard.writeText(txt);
+    const vCnt = txt.split('\n').length;
+    showToast(`已复制 ${vCnt} 条视频共 ${totalFbCount()} 条修改意见，可直接粘贴发送！`);
+  } catch {
+    prompt('请复制以下全部修改意见：', txt);
+  }
+};
+
+function highlightActiveCard(slot, shouldScroll) {
+  const cards = $('seg-list').querySelectorAll('.seg-card');
+  let targetCard = null;
+  cards.forEach(c => {
+    const on = Boolean(slot) && c.dataset.slot === slot;
+    c.classList.toggle('active', on);
+    if (on) targetCard = c;
+  });
+  if (targetCard && shouldScroll && $('auto-follow').checked) {
+    const ae = document.activeElement;
+    if (ae && ae.classList && ae.classList.contains('seg-input') && ae.closest('.seg-card') !== targetCard) return;
+    const container = $('seg-list');
+    const cRect = container.getBoundingClientRect();
+    const tRect = targetCard.getBoundingClientRect();
+    const offset = (tRect.top - cRect.top) - (cRect.height / 2) + (tRect.height / 2);
+    container.scrollTo({ top: Math.max(0, container.scrollTop + offset), behavior: 'smooth' });
+  }
+}
+
+function updateUI() {
+  const t = lead().currentTime || 0;
+  const r = rowAt(t);
+  const w = audioWinAt(t);
+  const activeKey = `${r ? r.slot : ''}|${w ? w.id : ''}`;
+  $('seek').max = dur; $('seek').value = t;
+  $('ph').style.left = `calc(6px + (100% - 12px) * ${dur > 0 ? t / dur : 0})`;
+  $('t-src').textContent = fmt(src.currentTime) + ' / ' + fmt(dur);
+  $('t-out').textContent = fmt(out.currentTime) + ' / ' + fmt(D.editedDuration);
+  $('clock').textContent = `${fmt(t)} / ${fmt(dur)}`;
+  $('b-src').textContent = r ? `原片 · ${r.slot}` : (w ? `原片 · ${w.id}` : '原片');
+  $('b-out').textContent = r ? `${r.slot} · ${D.kindLabel[r.kind] || r.kind}` : (w ? `${w.id} · Suno 改词` : '原片画面');
+  let activeChip = null;
+  $('chips').querySelectorAll('.chip').forEach(c => {
+    const on = D.rows[+c.dataset.i] === r;
+    c.classList.toggle('active', on);
+    if (on) activeChip = c;
+  });
+  if (activeKey !== lastActiveKey) {
+    lastActiveKey = activeKey;
+    renderTopRewrite(r, w);
+    highlightActiveCard(r ? r.slot : null, true);
+    if (activeChip) activeChip.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
   }
 }
 
 function setAudio(which) {
   const t = lead().currentTime;
   audioSide = which;
-  src.muted = which !== 'src';
-  out.muted = which !== 'out';
-  document.querySelectorAll('#audio button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.a === which)));
-  if (playing) {
-    lead().currentTime = t;
-    syncFollower(true);
-    safePlay(lead());
-  }
+  src.muted = which !== 'src'; out.muted = which !== 'out';
+  document.querySelectorAll('#audio button').forEach(b => b.setAttribute('aria-pressed', b.dataset.a === which));
+  if (playing) { seekTo(t); startVideo(lead()); syncFollower(true); }
 }
+$('audio').onclick = e => { const b = e.target.closest('button'); if (b) setAudio(b.dataset.a); };
 
-function updateUI() {
-  const t = lead().currentTime || 0;
-  const idx = rowIndexAt(t);
-  const r = idx >= 0 ? D.rows[idx] : null;
-  const aw = audioAt(t);
-
-  $('seek').max = dur;
-  $('seek').value = t;
-  const ratio = Math.min(1, Math.max(0, t / dur));
-  $('ph').style.left = `calc(8px + (100% - 16px) * ${ratio})`;
-  $('played').style.width = `${ratio * 100}%`;
-
-  $('t-src').textContent = `${fmt(src.currentTime)} / ${fmt(dur)}`;
-  $('t-out').textContent = `${fmt(out.currentTime)} / ${fmt(D.editedDuration)}`;
-  $('clock').textContent = `${fmt(t)} / ${fmt(dur)}`;
-
-  $('card-out').classList.toggle('swapped-now', Boolean(r || aw));
-  const bOut = $('b-out');
-  bOut.classList.remove('active-swap', 'active-audio');
-  if (r && aw) {
-    bOut.textContent = `${r.slot} · 换镜 + Suno 改词`;
-    bOut.classList.add('active-audio');
-  } else if (r) {
-    bOut.textContent = `${r.slot} · ${D.kindLabel[r.kind]}`;
-    bOut.classList.add('active-swap');
-  } else if (aw) {
-    bOut.textContent = `${aw.id} · Suno 改词`;
-    bOut.classList.add('active-audio');
-  } else {
-    bOut.textContent = '原片画面（未改动）';
-  }
-  $('b-src').textContent = r ? `原片 · ${r.slot}` : '原片';
-
-  document.querySelectorAll('.chip').forEach((el, i) => el.classList.toggle('active', i === idx));
-  document.querySelectorAll('tr.row').forEach((el, i) => el.classList.toggle('active-row', i === idx));
-
-  if (r) {
-    $('now').innerHTML =
-      `<b>${r.slot}（${D.kindLabel[r.kind]}）</b> ${fmt(r.src[0])} – ${fmt(r.src[1])}（${r.dur.toFixed(2)}s）：${esc(r.what)}` +
-      (r.rewrites.length ? `<br><span class="rw">改词：${r.rewrites.map(x => `<s>${esc(x.old)}</s> → ${esc(x.new)}`).join('；')}</span>` : '');
-  } else if (aw) {
-    $('now').innerHTML = `<b>${aw.id}（Suno 改词）</b> ${fmt(aw.start)} – ${fmt(aw.end)}：${aw.rewrites.map(x => `${esc(x.old)} → ${esc(x.new)}`).join('；')}`;
-  } else {
-    const nextR = D.rows.find(x => x.src[0] > t);
-    $('now').innerHTML = nextR
-      ? `当前为未改动原片画面与原声。下一处替换段：<b>${nextR.slot}</b>（${fmt(nextR.src[0])}），按 <code>→</code> 或点击「下一段」可直达。`
-      : '当前为片尾未改动画面。';
-  }
+function setPlaying(on) {
+  if (on && lead().ended) seekTo(0);
+  playing = on; $('play').textContent = on ? '❚❚ 暂停' : '▶ 播放';
+  applyRate();
+  if (on) { startVideo(lead()); syncFollower(true); }
+  else { src.pause(); out.pause(); }
 }
-
 $('play').onclick = () => setPlaying(!playing);
-document.querySelectorAll('[data-play]').forEach(el => el.onclick = () => setPlaying(!playing));
+document.querySelectorAll('[data-play]').forEach(v => v.onclick = () => setPlaying(!playing));
 $('seek').oninput = () => seekTo(+$('seek').value);
 $('rate').onchange = applyRate;
-$('audio').onclick = e => { const b = e.target.closest('button'); if (b) setAudio(b.dataset.a); };
 $('only-swapped').onclick = () => {
   onlySwapped = !onlySwapped;
   $('only-swapped').setAttribute('aria-pressed', String(onlySwapped));
-  if (onlySwapped) {
-    const t = lead().currentTime;
-    const inside = D.rows.some(r => t >= r.src[0] - 0.5 && t <= r.src[1] + 0.5);
-    if (!inside) {
-      const nextIdx = D.rows.findIndex(r => r.src[0] > t);
-      jumpToSegment(nextIdx >= 0 ? nextIdx : 0);
-    }
-  }
+  if (onlySwapped && D.rows.length && !rowAt(lead().currentTime)) jump(D.rows[0], playing);
 };
-
 function stepSeg(dir) {
   const t = lead().currentTime;
-  if (dir > 0) {
-    const idx = D.rows.findIndex(r => r.src[0] > t + 0.5);
-    jumpToSegment(idx >= 0 ? idx : 0);
-  } else {
-    for (let i = D.rows.length - 1; i >= 0; i--) {
-      if (D.rows[i].src[0] < t - 0.8) { jumpToSegment(i); return; }
-    }
-    jumpToSegment(D.rows.length - 1);
-  }
+  const list = D.rows.map(r => r.src[0]);
+  const n = dir > 0 ? list.find(x => x > t + 0.05) : [...list].reverse().find(x => x < t - 0.3);
+  if (n !== undefined) seekTo(n + 0.02);
 }
 $('prev').onclick = () => stepSeg(-1);
 $('next').onclick = () => stepSeg(1);
 
 document.addEventListener('keydown', e => {
-  if (e.target.tagName === 'SELECT' || (e.target.tagName === 'INPUT' && e.target.type !== 'range')) return;
+  const tag = e.target.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT' || (tag === 'INPUT' && e.target.type !== 'range')) return;
   if (e.code === 'Space') { e.preventDefault(); setPlaying(!playing); }
   else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
     e.preventDefault();
     const d = e.key === 'ArrowRight' ? 1 : -1;
-    if (e.shiftKey) { setPlaying(false); seekTo(lead().currentTime + d / D.fps); }
-    else stepSeg(d);
+    if (e.shiftKey) { setPlaying(false); seekTo(lead().currentTime + d / D.fps); } else stepSeg(d);
   }
 });
+
+function loadBoard(idx) {
+  setPlaying(false);
+  activeBoardIdx = idx;
+  D = BOARDS[idx];
+  dur = D.originalDuration;
+  lastActiveKey = '__force__';
+  $('title').textContent = '换品对比 · ' + D.title;
+  document.title = `换品对比 · ${D.title}`;
+  src.src = D.source; out.src = D.edited;
+  src.load(); out.load();
+  if (D.knownDefects && D.knownDefects.length) {
+    $('notice').hidden = false;
+    $('notice').innerHTML = '<b>已知瑕疵</b><ul>' + D.knownDefects.map(n => `<li>${esc(n)}</li>`).join('') + '</ul>';
+  } else {
+    $('notice').hidden = true; $('notice').innerHTML = '';
+  }
+  renderVideoList();
+  renderStats();
+  drawAxis();
+  renderTable();
+  renderSegCards();
+  renderTopRewrite(null, null);
+  setAudio(audioSide);
+  src.addEventListener('loadedmetadata', () => { seekTo(0); }, {once: true});
+  updateUI();
+}
 
 setInterval(() => {
   if (!playing) return;
   applyRate();
   const t = lead().currentTime;
-  if (onlySwapped) {
-    const active = D.rows.find(r => t >= r.src[0] - 0.5 && t <= r.src[1] + 0.45);
+  if (onlySwapped && D.rows.length) {
+    const active = D.rows.find(r => t >= r.src[0] - 0.45 && t <= r.src[1] + 0.4);
     if (!active) {
-      const nextIdx = D.rows.findIndex(r => r.src[0] > t);
-      if (nextIdx >= 0) {
-        jumpToSegment(nextIdx);
-        return;
-      } else {
-        setPlaying(false);
-        return;
-      }
+      const nextR = D.rows.find(r => r.src[0] > t);
+      if (nextR) { jump(nextR, true); return; }
+      else { setPlaying(false); return; }
     }
   }
   if (lead().ended) setPlaying(false);
   else syncFollower();
   updateUI();
 }, 80);
-
 src.addEventListener('seeked', updateUI);
 out.addEventListener('seeked', updateUI);
-src.addEventListener('loadedmetadata', () => {
-  // Jump right to S001 (10:38) on initial load? Keep at 0 so user sees full bar, or let chips jump.
-  updateUI();
-});
-setAudio('out');
-updateUI();
+src.addEventListener('loadedmetadata', updateUI);
+
+loadBoard(0);
 </script>
 </body>
 </html>
 '''
 
 
-def _make_range_handler(root: Path):
-    root_abs = root.resolve()
-
+def _make_range_handler(roots: dict[str, Path], index_html: str, feedback_file: Path | None = None):
     class RangeHandler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
             pass
 
+        def _send_json(self, code: int, obj: object):
+            data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_POST(self):
+            raw = unquote(self.path.split("?", 1)[0])
+            if raw == "/api/feedback" and feedback_file is not None:
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(min(n, 2_000_000))
+                try:
+                    data = json.loads(body.decode("utf-8") or "{}")
+                    if not isinstance(data, dict):
+                        raise ValueError("not dict")
+                except Exception:
+                    self._send_json(400, {"ok": False, "error": "invalid json"})
+                    return
+                feedback_file.parent.mkdir(parents=True, exist_ok=True)
+                tmp = feedback_file.with_suffix(".tmp")
+                tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp, feedback_file)
+                self._send_json(200, {"ok": True, "saved": str(feedback_file)})
+                return
+            self.send_error(404, "Not found")
+
         def _resolve(self):
-            raw = unquote(self.path.split("?", 1)[0]).lstrip("/") or "index.html"
-            # Allow symlinks inside board/media/ while preventing directory traversal outside root
-            logical = (root_abs / raw)
-            try:
-                os.path.normpath(str(logical)).index(str(root_abs))
-            except ValueError:
+            raw = unquote(self.path.split("?", 1)[0])
+            if raw == "/api/feedback":
+                return ("API_FEEDBACK", None)
+            if raw in ("", "/", "/index.html"):
                 return None
-            if ".." in Path(raw).parts:
-                return None
-            target = logical.resolve()
-            if not target.is_file():
-                return None
-            return target
+            for prefix, base in roots.items():
+                if raw.startswith(prefix):
+                    rel = raw[len(prefix):] or "index.html"
+                    if ".." in Path(rel).parts:
+                        return ("FORBIDDEN", None)
+                    logical = base / rel
+                    target = logical.resolve()
+                    if not target.is_file():
+                        return ("NOT_FOUND", None)
+                    return target
+            return ("NOT_FOUND", None)
 
         def do_HEAD(self):
             self._serve(head_only=True)
@@ -786,8 +1250,28 @@ def _make_range_handler(root: Path):
 
         def _serve(self, head_only: bool = False):
             target = self._resolve()
+            if isinstance(target, tuple) and target[0] == "API_FEEDBACK":
+                if feedback_file is not None and feedback_file.is_file():
+                    try:
+                        self._send_json(200, json.loads(feedback_file.read_text(encoding="utf-8")))
+                        return
+                    except Exception:
+                        pass
+                self._send_json(200, {})
+                return
             if target is None:
-                self.send_error(404, "Not found")
+                data = index_html.encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if not head_only:
+                    self.wfile.write(data)
+                return
+            if isinstance(target, tuple):
+                kind = target[0]
+                self.send_error(403 if kind == "FORBIDDEN" else 404, kind)
                 return
             size = target.stat().st_size
             ctype, _ = mimetypes.guess_type(str(target))
@@ -836,30 +1320,69 @@ def _make_range_handler(root: Path):
     return RangeHandler
 
 
-def serve_board(board_dir: Path, port: int = 8766, host: str = "127.0.0.1") -> None:
+def serve_boards(board_dirs: list[tuple[str, Path]], port: int = 8769, host: str = "127.0.0.1", feedback_file: Path | None = None) -> None:
     class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
         allow_reuse_address = True
         daemon_threads = True
 
-    handler = _make_range_handler(board_dir)
+    roots: dict[str, Path] = {}
+    boards_payload = []
+    for idx, (_label, bdir) in enumerate(board_dirs, 1):
+        bpath = Path(bdir).resolve()
+        prefix = f"/b{idx}/"
+        roots[prefix] = bpath
+        boards_payload.append(_prefix_media(_load_board_data(bpath), prefix))
+
+    if feedback_file is None and board_dirs:
+        first_base = Path(board_dirs[0][1]).resolve()
+        feedback_file = (first_base.parent.parent / "board_feedback.json") if len(board_dirs) > 1 else (first_base / "board_feedback.json")
+
+    title = boards_payload[0]["title"] if len(boards_payload) == 1 else f"批量审片 ({len(boards_payload)} 条)"
+    payload = {"batchTitle": title, "apiEnabled": True, "boards": boards_payload}
+    index_html = render_page(payload, title)
+    handler = _make_range_handler(roots, index_html=index_html, feedback_file=feedback_file)
     with ThreadedTCPServer((host, int(port)), handler) as httpd:
-        print(f"Serving Oil of Oregano comparison board at http://{host}:{port}/index.html", flush=True)
+        print(f"Serving single-page song-swap comparison board ({len(boards_payload)} video(s)) at http://{host}:{port}/", flush=True)
+        print(f"  Feedback file: {feedback_file}", flush=True)
+        for prefix, base in roots.items():
+            print(f"  media mount {prefix} -> {base}", flush=True)
         httpd.serve_forever()
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--run", required=True, help="Production run directory")
-    ap.add_argument("--out", help="Output board directory (default: RUN/对比看板)")
-    ap.add_argument("--edited", help="Override delivered/edited MP4 path")
+    ap.add_argument("--run", help="Single production run directory")
+    ap.add_argument("--runs", nargs="+", help="Multiple run directories (or RUN=EDITED.mp4) served in one single-page 3-column UI")
+    ap.add_argument("--out", help="Output board directory (single-run mode; default: RUN/对比看板)")
+    ap.add_argument("--edited", help="Override delivered/edited MP4 path (single-run mode)")
     ap.add_argument("--title", help="Custom board title")
     ap.add_argument("--copy-media", action="store_true", help="Copy videos instead of symlinking")
     ap.add_argument("--serve", action="store_true", help="Start Range-capable HTTP server after building")
-    ap.add_argument("--port", type=int, default=8766, help="Port for --serve (default 8766)")
+    ap.add_argument("--port", type=int, default=8769, help="Port for --serve (default 8769)")
     args = ap.parse_args()
+
+    if args.runs:
+        board_dirs = []
+        for entry in args.runs:
+            if "=" in entry and not Path(entry).exists():
+                run_s, ed_s = entry.split("=", 1)
+            else:
+                run_s, ed_s = entry, None
+            rp = Path(run_s).resolve()
+            bdir = rp / "对比看板"
+            if ed_s or not (bdir / "board_data.json").is_file():
+                sub = argparse.Namespace(run=str(rp), out=None, edited=ed_s, title=None, copy_media=args.copy_media)
+                bdir = build_board(sub)
+            board_dirs.append((rp.name, bdir))
+        if args.serve:
+            serve_boards(board_dirs, port=args.port)
+        return 0
+
+    if not args.run:
+        ap.error("--run or --runs is required")
     board = build_board(args)
     if args.serve:
-        serve_board(board, port=args.port)
+        serve_boards([(Path(args.run).resolve().name, board)], port=args.port)
     return 0
 
 

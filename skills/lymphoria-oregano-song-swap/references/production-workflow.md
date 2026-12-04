@@ -78,12 +78,19 @@ PYTHON scripts/launch.py production_orchestrator.py bind --run RUN --stage final
 PYTHON scripts/launch.py production_orchestrator.py deliver --run RUN --output FINAL.mp4
 ```
 
-## 同步对比看板（交付验收可视化）
+## 单页三栏同步对比看板（每批必出，禁止首页跳转）
 
-交付完成后，可一键生成「左原片 / 右成片」24/30 fps 精确同步对比看板（进度条按颜色标出首生换镜、单镜定向补做与 Suno 改词窗口，支持「仅连播替换段」与逐帧步进）：
+单条或批量交付完成后，**必须**启动内置 Range HTTP 单页三栏对比看板服务供用户审片与提修改意见：
 
 ```text
-PYTHON scripts/compare_board.py --run RUN --serve --port 8789
+# 单条视频：
+PYTHON scripts/compare_board.py --run RUN --edited FINAL.mp4 --serve --port 8769
+# 多条批量视频（支持 RUN 或 RUN=FINAL.mp4，统一单页三栏，无首页跳转）：
+PYTHON scripts/compare_board.py --runs RUN1 RUN2 ... --serve --port 8769
 ```
 
-- 默认在 `RUN/对比看板/` 生成 `index.html` 与 `media/` 软链接（加 `--copy-media` 可打包独立离线副本），内置 Range HTTP 服务支持 10～20 分钟大文件秒级拖动。
+- **左侧栏**：批量视频竖排导览（编号/ID/时长/换镜数/改词窗数/已填意见角标），同页点击无刷新切换；
+- **顶部中栏**：实时跟随播放与跳转展示当前换镜段 / Suno 改词窗的词级改词对照（红删线原词 → 绿底高亮新词），无需滑动即可直看改词，无改词段提供全片 Suno 改词窗一键直达按钮；
+- **中部主区**：左原片 / 右成片 0.000s 帧同步播放、画面换镜 / Suno 改词 / 水印三条时间轴、「仅连播替换段」与逐帧步进；
+- **右侧栏**：按时间顺序列出全部换镜段与纯 Suno 改词窗，默认开启「跟随播放自动跳转」，每段内置独立意见输入框与「▶ 播」按钮，实时保存至 `localStorage` 与 `board_feedback.json`（`/api/feedback`），顶部一键复制全部跨片修改意见。
+- 默认在 `RUN/对比看板/` 生成 `index.html`、`board_data.json` 与 `media/` 软链接（加 `--copy-media` 可打包独立离线副本），内置 Range HTTP 服务支持 10～20 分钟大文件秒级拖动。

@@ -1,6 +1,6 @@
 ---
 name: 音乐剧-lymphoria淋巴换NutriSecret牛至油
-description: "音乐剧-lymphoria淋巴换NutriSecret牛至油（lymphoria-oregano-song-swap，Antigravity 原生零 Gemini 跨品类换品版）：把英语或西语的 Lymphoria 淋巴排毒滴剂音乐剧广告跨品类换成 NutriSecret® Oil of Oregano（4合1牛至油软胶囊，300 Softgels，8,500 mg Equivalent）成片。所有视觉与音频识别/审片步骤均由当前 Antigravity Agent 直接用 read_file 看视频/帧板与听音轨执行（零外部 Gemini/Flash/Aiberm）；非整数帧率或 VFR 原片在 init 时静默无损音轨转为严格 30fps CFR 后一并全量执行；使用 Lymphoria 棕色滴瓶锚点识别全部滴瓶、滴管交互、手机页与绿色淋巴管网透视动画（穿插的 3D 肉粉色通道冲走黄色堵塞动画、Week 1 跑厕所原画原词与片尾常规促销话术直接保留）；跨品类机理从淋巴排水重构为肠道积滞发炎胀气，4 种淋巴草本（Stillingia/Cleavers/Prickly Ash/Red Clover）替换为我方 4 种成分（Oregano/Black Seed/Ginger/Olive Leaf），棕色滴瓶/滴管服用替换为 1 袋深橄榄绿配米白正面 NutriSecret 自立袋与 2 粒琥珀软胶囊；视频生成固定只走 100x 渠道 `100x-minimax-h3`（`standard` / `768P` / `9:16`），强化 3D 动画/深肤色防串写实浅肤色人手护栏；原曲不重唱，仅 APIMART Suno 按 ≤14s 短窗分切+原曲上下文改词嫁接，并经 `audio_seam_polish.py` Demucs 出窗修音与 5s 特写必听验收；跨品类整句改词字幕强制走 `ground_truth_captions.py`（像素 IoU 字形标定 + 多进程缓存 LaMa + 定稿音轨准确单行重绘），漂浮水印盖 NUTRISECRET，内置同步对比看板。触发词：音乐剧-lymphoria淋巴换NutriSecret牛至油、lymphoria-oregano-song-swap、Lymphoria 换牛至油、淋巴滴剂换牛至油、淋巴换 NutriSecret、淋巴音乐剧换牛至油。"
+description: "音乐剧-lymphoria淋巴换NutriSecret牛至油（lymphoria-oregano-song-swap，Antigravity 原生零 Gemini 跨品类换品版）：把英语或西语的 Lymphoria 淋巴排毒滴剂音乐剧广告跨品类换成 NutriSecret® Oil of Oregano（4合1牛至油软胶囊，300 Softgels，8,500 mg Equivalent）成片。所有视觉与音频识别/审片步骤均由当前 Antigravity Agent 直接用 read_file 看视频/帧板与听音轨执行（零外部 Gemini/Flash/Aiberm）；非整数帧率或 VFR 原片在 init 时静默无损音轨转为严格 30fps CFR 后一并全量执行；使用 Lymphoria 棕色滴瓶锚点识别全部滴瓶、滴管交互、手机页与绿色淋巴管网透视动画（穿插的 3D 肉粉色通道冲走黄色堵塞动画、Week 1 跑厕所原画原词与片尾常规促销话术直接保留）；跨品类机理从淋巴排水重构为肠道积滞发炎胀气，4 种淋巴草本（Stillingia/Cleavers/Prickly Ash/Red Clover）替换为我方 4 种成分（Oregano/Black Seed/Ginger/Olive Leaf），棕色滴瓶/滴管服用替换为 1 袋深橄榄绿配米白正面 NutriSecret 自立袋与 2 粒琥珀软胶囊；视频生成固定只走 100x 渠道 `100x-minimax-h3`（`standard` / `768P` / `9:16`），强化 3D 动画/深肤色防串写实浅肤色人手护栏；原曲不重唱，仅 APIMART Suno 按 ≤14s 短窗分切+原曲上下文改词嫁接，并经 `audio_seam_polish.py` Demucs 出窗修音与 5s 特写必听验收；跨品类整句改词字幕强制走 `ground_truth_captions.py`（像素 IoU 字形标定 + 多进程缓存 LaMa + 定稿音轨准确单行重绘），漂浮水印盖 NUTRISECRET；每批任务终审后必须交付单页三栏 Range HTTP 批量审片看板（`compare_board.py --runs ... --serve`，无首页跳转，左侧批量视频导览 + 顶部实时词级改词对照条 + 右侧跟随播放自动跳转与逐段意见输入框 + 一键复制全部意见）。触发词：音乐剧-lymphoria淋巴换NutriSecret牛至油、lymphoria-oregano-song-swap、Lymphoria 换牛至油、淋巴滴剂换牛至油、淋巴换 NutriSecret、淋巴音乐剧换牛至油。"
 metadata:
   version: "1.2.0"
 ---
@@ -30,7 +30,7 @@ metadata:
 | 2. [换画面](references/visual-replacement.md) | 按切镜拆子段 → 去字幕参考片（≤19 MB）→ Agent 用 `read_file` 看片写画面事实（`--import-facts`）→ 按 [产品与动作](references/product-rules.md) 出骨架写五段式 → 100x `100x-minimax-h3`（`standard`/`768P`）生成 → 切点对齐 → 看帧板/成片只找穿帮 → 穿帮只重做那一镜 → `visual-review.json` → 渲染母版 | 视觉母版 |
 | 3. [改词嫁接](references/audio-workflow.md) | 原片 `medium` 听写 → agent 写跨品类 `changes.json` → `lyric_changes.py build` → `suno_graft.py` plan（`--max-window-s 14.0`）/run/assemble（`--polish-seams --audit-dir`）→ 逐条必听出窗 5s 特写 | 原时间轴嫁接音频 |
 | 4. [回剪](references/hard-recut.md) | 跨品类整句改词**默认直接走 `ground_truth_captions.py`**：像素 IoU 标定原片字形（目视确认 `calibration-proof.png`）→ 改词窗保留帧多进程缓存 LaMa 擦除 → 定稿音轨 `medium` 听写准确重绘单行字幕 + 漂浮水印盖 `NUTRISECRET` | 成片 |
-| 5. [交付](references/production-workflow.md) | Agent 直接看听全部编辑接缝与改词句（配合 `medium` 听写核验），写 `final-check-v3`，`deliver`，起左右同步对比看板 | 最终 MP4 |
+| 5. [交付](references/production-workflow.md) | Agent 直接看听全部编辑接缝与改词句（配合 `medium` 听写核验），写 `final-check-v3`，`deliver`，**必跑** `compare_board.py --runs ... --serve` 起单页三栏批量审片看板 | 最终 MP4 + 单页三栏审片看板 |
 
 ## 跨品类核心规则（Lymphoria 淋巴滴剂 → NutriSecret 牛至油）
 
@@ -58,7 +58,8 @@ metadata:
   - 因 Lymphoria → NutriSecret 涉及大段整句跨品类改词，**严禁依赖模糊 `word_map` 逐词硬映射**，强制使用 `scripts/ground_truth_captions.py`：
     1. `calibrate` 在原片取样做像素 IoU 拟合（含 `Helvetica Bold` 字体池与等比粗描边），输出 `calibration-proof.png` 由 Agent 用 `read_file` 目视确认 1:1 一致；
     2. 对改词窗内全部未换画面的保留镜头（如 `You have to clear it`、4 段 3D 清淤动画、`and no harsh aftertaste`）启用多进程缓存 LaMa（`lama_cache/`）抹净旧字幕，再用定稿音轨的 Whisper `medium` 逐词时间戳按准确改词文本单行重绘（2–4 词/行）。
-  - 漂浮水印默认扫 `LYMPHORIA`，有则盖白色 `NUTRISECRET`（无水印跳过）。交付后用 `scripts/compare_board.py --run RUN --edited FINAL.mp4 --serve --port 8769` 起左右同步对比看板供用户复核。
+  - 漂浮水印默认扫 `LYMPHORIA`，有则盖白色 `NUTRISECRET`（无水印跳过）。
+- **单页三栏批量审片看板必交付（每批必出，禁止首页跳转）**：凡单条或批量任务完成终审交付，**必须**启动 `scripts/compare_board.py --runs RUN1 RUN2 ... --serve --port <空闲端口>`（单条用 `--run RUN --edited FINAL.mp4 --serve`）产出统一单页三栏 Range HTTP 对比看板——**左侧栏**批量视频竖排无刷新切换、**顶部中栏**随播放与跳转实时展示当前段/Suno 改词窗词级改词对照（无需滑动页面）、**中部主区**双播帧同步与「仅连播替换段」、**右侧栏**替换段与纯改词窗随播放自动跳转高亮并内置逐段意见输入框（持久化至 `localStorage` 与 `board_feedback.json`）及「一键复制全部修改意见」。
 
 ## 并行、复用与故障原则
 
